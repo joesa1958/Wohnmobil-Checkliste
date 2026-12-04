@@ -280,6 +280,7 @@ function applyOp(doc, op) {
     case 'lastDone': L.lastDone = op.date; break;
     case 'renameList': L.name = op.name; break;
     case 'setDate': L.date = op.date; break;
+    case 'tripOrder': op.ids.forEach((x, n) => { if (doc.lists[x]) doc.lists[x].ord = n; }); break;
     case 'mark': { L.marks = L.marks || {}; if (op.val) L.marks[op.i] = 1; else delete L.marks[op.i]; if (!Object.keys(L.marks).length) delete L.marks; break; }
     case 'markMany': { L.marks = L.marks || {}; op.ids.forEach(x => { L.marks[x] = 1; }); break; }
     case 'markReset': delete L.marks; break;
@@ -486,8 +487,11 @@ const isTpl = id => !!(view.lists[id] && view.lists[id].tpl);
 const tripOf = id => { const L = view.lists[id]; return L && L.of && view.lists[L.of] ? L.of : null; };
 const packs = id => /pack/i.test((view.lists[tripOf(id) || id] || {}).name || ''); // Packliste: „gepackt“; sonst (z. B. WoMo-Check): „erledigt“
 const doneWord = id => packs(id) ? 'gepackt' : 'erledigt';
+// Reihenfolge: Reisen mit Datum nach Datum, danach Reisen ohne Datum in der selbst festgelegten Reihenfolge („ord“)
 const tripsOf = tpl => Object.keys(view.lists).filter(x => view.lists[x].of === tpl)
-  .sort((a, b) => { const da = view.lists[a].date || '9999', db = view.lists[b].date || '9999'; return da < db ? -1 : da > db ? 1 : (a < b ? -1 : 1); });
+  .sort((a, b) => { const A = view.lists[a], B = view.lists[b], da = A.date || '9999', db = B.date || '9999';
+    if (da !== db) return da < db ? -1 : 1;
+    const oa = A.ord ?? 1e9, ob = B.ord ?? 1e9; return oa !== ob ? oa - ob : (a < b ? -1 : 1); });
 const pad2 = n => String(n).padStart(2, '0');
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
 const dayText = iso => { const [y, mo, d] = iso.split('-').map(Number); return `${d}. ${MONTHS[mo - 1]} ${y}`; };
@@ -503,7 +507,8 @@ function tplHomeStat(tpl) { // Startseite: nur die nächste Reise mit Name und D
   const ids = tripsOf(tpl);
   if (!ids.length) return 'Noch keine Reise angelegt';
   const today = todayIso();
-  const next = ids.find(x => (view.lists[x].date || '9999') >= today) || ids[ids.length - 1], L = view.lists[next], st = runState(next);
+  // früheste Reise mit Datum ab heute, sonst die oberste Reise ohne Datum, sonst die zuletzt gefahrene
+  const next = ids.find(x => view.lists[x].date && view.lists[x].date >= today) || ids.find(x => !view.lists[x].date) || ids[ids.length - 1], L = view.lists[next], st = runState(next);
   const prog = st.doneCount && st.rest.length ? ` · ${st.doneCount} von ${st.total} ${doneWord(tpl)}` : '';
   return `Nächste Reise: ${L.name}${L.date ? ' · ' + dayText(L.date) : ''}${prog}`;
 }
@@ -811,12 +816,15 @@ function reserveHtml(id) {
 
 /* Packliste mit Vorlage: Reisen, je Reise eine eigene Packliste */
 function vTrips(tpl) {
-  const m = meta(tpl), ids = tripsOf(tpl), n = allItems(view.lists[tpl]).length;
+  const m = meta(tpl), ids = tripsOf(tpl), n = allItems(view.lists[tpl]).length, undated = ids.filter(x => !view.lists[x].date);
   const rows = tripsEdit
     ? `<ul class="items">${ids.map(id => { const L = view.lists[id]; return `<li data-i="${id}"><div class="erow">
         <button class="minus" data-act="delList" data-l="${id}" aria-label="Reise „${esc(L.name)}“ löschen"><span></span></button>
         <div class="etext"><textarea rows="1" data-act="listName" data-l="${id}" aria-label="Reise umbenennen" enterkeyhint="done">${esc(L.name)}</textarea>
           <label class="ldate"><span>Abreise</span><input type="date" data-act="tripDate" data-l="${id}" value="${esc(L.date || '')}"></label></div>
+        ${L.date || undated.length < 2 ? '' : `<span class="icons">
+          <button class="iconbtn small" data-act="tripMove" data-l="${id}" data-dir="-1" aria-label="„${esc(L.name)}“ nach oben" ${undated.indexOf(id) ? '' : 'disabled'}>${I.up}</button>
+          <button class="iconbtn small" data-act="tripMove" data-l="${id}" data-dir="1" aria-label="„${esc(L.name)}“ nach unten" ${undated.indexOf(id) < undated.length - 1 ? '' : 'disabled'}>${I.down}</button></span>`}
       </div></li>`; }).join('')}</ul>`
     : ids.map(id => `<a class="row" href="#/liste/${id}" data-act="openList" data-l="${id}">
         ${listIcon(m.icon, m.color)}
@@ -833,7 +841,7 @@ function vTrips(tpl) {
             <label class="sr" for="addtrip">Neue Reise</label>
             <input id="addtrip" placeholder="Neue Reise, z. B. Sommer 2027" enterkeyhint="done" autocomplete="off"></form>
         </div>
-        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Mit dem roten Knopf wird eine Reise samt ihrer Liste gelöscht – die Vorlage bleibt.'
+        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Reisen ohne Datum stehen unten, ihre Reihenfolge legt ihr mit den Pfeilen fest – die oberste gilt als nächste Reise, solange keine Reise mit Datum ansteht. Mit dem roten Knopf wird eine Reise samt ihrer Liste gelöscht – die Vorlage bleibt.'
           : `Eine neue Reise bekommt eine eigene ${packs(tpl) ? 'Packliste' : 'Liste'} als Kopie der Vorlage, mit allen Punkten abgewählt. Danach wählt ihr aus, was ${packs(tpl) ? 'mitkommt' : 'diesmal geprüft wird'}.`}</p>
       </section>
       <section class="group"><div class="grouphead"><span class="grouptitle">Vorlage</span></div>
@@ -1022,6 +1030,12 @@ document.addEventListener('click', e => {
       const st = runState(id); run.cursor = st.nextOpen(st.seq.indexOf(el.dataset.i), false); saveRuns(); render(); break;
     }
     case 'tripsEdit': tripsEdit = !tripsEdit; render(); break;
+    case 'tripMove': {
+      const tpl = id, L = view.lists[el.dataset.l]; if (!L || !isTpl(tpl)) break;
+      const und = tripsOf(tpl).filter(x => !view.lists[x].date), i = und.indexOf(el.dataset.l), j = i + Number(el.dataset.dir);
+      if (i < 0 || j < 0 || j >= und.length) break;
+      [und[i], und[j]] = [und[j], und[i]]; commit({ t: 'tripOrder', l: tpl, ids: und }); break;
+    }
     case 'reserveToggle': reserveOpen = !reserveOpen; render(); break;
     case 'unselItem': { const f = findItem(view.lists[id], el.dataset.i); if (f) { commit({ t: 'editItem', l: id, i: f.item.id, patch: { sel: false } }); toast(`„${f.item.text}“ herausgenommen – unten wieder hinzufügbar`); } break; }
     case 'selItem': { const f = findItem(view.lists[id], el.dataset.i); if (f) { commit({ t: 'editItem', l: id, i: f.item.id, patch: { sel: true } }); toast(`„${f.item.text}“ hinzugefügt`); } break; }
@@ -1269,7 +1283,7 @@ document.addEventListener('pointercancel', endDrag);
 
 /* ---------- Start ---------- */
 /* Neue Version der Seite erkennen und laden (iPhone hält sonst die alte im Speicher) */
-const APP_VERSION = 54;
+const APP_VERSION = 55;
 async function checkUpdate() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
