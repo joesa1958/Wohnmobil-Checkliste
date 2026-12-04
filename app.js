@@ -821,7 +821,8 @@ function vTrips(tpl) {
     ? `<ul class="items">${ids.map(id => { const L = view.lists[id]; return `<li data-i="${id}"><div class="erow">
         <button class="minus" data-act="delList" data-l="${id}" aria-label="Reise „${esc(L.name)}“ löschen"><span></span></button>
         <div class="etext"><textarea rows="1" data-act="listName" data-l="${id}" aria-label="Reise umbenennen" enterkeyhint="done">${esc(L.name)}</textarea>
-          <label class="ldate"><span>Abreise</span><input type="date" data-act="tripDate" data-l="${id}" value="${esc(L.date || '')}"></label></div>
+          <label class="ldate"><span>Abreise</span><input type="date" data-act="tripDate" data-l="${id}" value="${esc(L.date || '')}"></label>
+          ${L.date ? `<button class="textbtn" data-act="clearTripDate" data-l="${id}" style="align-self:flex-start;padding:0 0 6px">Datum entfernen</button>` : ''}</div>
         ${L.date || undated.length < 2 ? '' : `<span class="icons">
           <button class="iconbtn small" data-act="tripMove" data-l="${id}" data-dir="-1" aria-label="„${esc(L.name)}“ nach oben" ${undated.indexOf(id) ? '' : 'disabled'}>${I.up}</button>
           <button class="iconbtn small" data-act="tripMove" data-l="${id}" data-dir="1" aria-label="„${esc(L.name)}“ nach unten" ${undated.indexOf(id) < undated.length - 1 ? '' : 'disabled'}>${I.down}</button></span>`}
@@ -1030,6 +1031,7 @@ document.addEventListener('click', e => {
       const st = runState(id); run.cursor = st.nextOpen(st.seq.indexOf(el.dataset.i), false); saveRuns(); render(); break;
     }
     case 'tripsEdit': tripsEdit = !tripsEdit; render(); break;
+    case 'clearTripDate': { const L = view.lists[el.dataset.l]; if (L && L.date) { commit({ t: 'setDate', l: el.dataset.l, date: '' }); toast(`Datum bei „${L.name}“ entfernt`); } break; }
     case 'tripMove': {
       const tpl = id, L = view.lists[el.dataset.l]; if (!L || !isTpl(tpl)) break;
       const und = tripsOf(tpl).filter(x => !view.lists[x].date), i = und.indexOf(el.dataset.l), j = i + Number(el.dataset.dir);
@@ -1283,7 +1285,7 @@ document.addEventListener('pointercancel', endDrag);
 
 /* ---------- Start ---------- */
 /* Neue Version der Seite erkennen und laden (iPhone hält sonst die alte im Speicher) */
-const APP_VERSION = 55;
+const APP_VERSION = 56;
 async function checkUpdate() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
