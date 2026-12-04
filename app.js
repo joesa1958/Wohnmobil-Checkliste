@@ -518,8 +518,8 @@ const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad2
 const dayText = iso => { const [y, mo, d] = iso.split('-').map(Number); return `${d}. ${MONTHS[mo - 1]} ${y}`; };
 // nächste Reise: früheste mit Datum ab heute, sonst die oberste ohne Datum, sonst die zuletzt gefahrene
 function nextTrip() { const ts = tripsAll(), today = todayIso(); return ts.find(t => t.date && t.date >= today) || ts.find(t => !t.date) || ts[ts.length - 1] || null; }
-function tripStat(tpl, t) {
-  const lid = listFor(tpl, t.id), when = t.date ? dayText(t.date) + ' · ' : '';
+function tripStat(tpl, t, noDate) {
+  const lid = listFor(tpl, t.id), when = t.date && !noDate ? dayText(t.date) + ' · ' : '';
   if (!lid) return when + 'noch nichts ausgewählt';
   const st = runState(lid);
   if (!st.total) return when + 'noch nichts ausgewählt';
@@ -527,12 +527,11 @@ function tripStat(tpl, t) {
   if (st.doneCount) return when + `${st.doneCount} von ${st.total} ${doneWord(tpl)}`;
   return when + `${st.total} Punkt${st.total === 1 ? '' : 'e'} gewählt`;
 }
-function tplHomeStat(tpl) { // Startseite: nur die nächste Reise mit Name und Datum (bei laufendem Check mit Stand)
-  const t = nextTrip(); if (!t) return 'Noch keine Reise angelegt';
-  const lid = listFor(tpl, t.id), st = lid ? runState(lid) : null;
-  const prog = st && st.doneCount && st.rest.length ? ` · ${st.doneCount} von ${st.total} ${doneWord(tpl)}` : '';
-  return `Nächste Reise: ${t.name}${t.date ? ' · ' + dayText(t.date) : ''}${prog}`;
+function tplHomeStat(tpl) { // Startseite: Stand der Liste für die nächste Reise (die Reise selbst steht einmal über der Gruppe)
+  const t = nextTrip(); if (!t) { const n = allItems(view.lists[tpl]).length; return `Vorlage mit ${n} Punkt${n === 1 ? '' : 'en'}`; }
+  return tripStat(tpl, t, true);
 }
+const nextTripLine = () => { const t = nextTrip(); return t ? `Nächste Reise: ${t.name}${t.date ? ' · ' + dayText(t.date) : ''}` : 'Noch keine Reise angelegt'; };
 function chip(r, extraCls = '') { return r ? `<span class="chip ${r} ${extraCls}">${PEOPLE[r]}</span>` : ''; }
 const refreshBtn = (light) => `<button class="iconbtn" data-act="refresh" aria-label="Aktualisieren">${I.refresh}</button>`;
 
@@ -584,7 +583,8 @@ function vHome() {
         ${listIcon(l.icon, l.color)}
         <span class="listtext"><span class="listname">${esc(l.name)}</span><span class="liststat">${esc(stat)}</span></span>${I.chev}</a>`;
     }).join('');
-    return `<section class="group"><div class="grouphead"><span class="grouptitle">${esc(g)}</span></div><div class="card">${rows || '<div class="empty">Keine Listen in dieser Gruppe</div>'}</div></section>`;
+    const hasTpl = gr.lists.some(x => view.lists[x] && view.lists[x].tpl);
+    return `<section class="group"><div class="grouphead"><span class="grouptitle">${esc(g)}</span></div>${hasTpl ? `<div class="nexttrip">${esc(nextTripLine())}</div>` : ''}<div class="card">${rows || '<div class="empty">Keine Listen in dieser Gruppe</div>'}</div></section>`;
   }).join('');
   return `<div class="screen">
     <header class="hero"><img src="hero.jpg" alt="Unser Hymer ML-T 580"><div class="inner">
@@ -1324,7 +1324,7 @@ document.addEventListener('pointercancel', endDrag);
 
 /* ---------- Start ---------- */
 /* Neue Version der Seite erkennen und laden (iPhone hält sonst die alte im Speicher) */
-const APP_VERSION = 58;
+const APP_VERSION = 59;
 async function checkUpdate() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
