@@ -207,6 +207,19 @@ function applyOp(doc, op) {
       Object.entries(op.map).forEach(([l, m]) => { const L = doc.lists[l]; if (!L) return; Object.entries(m).forEach(([iid, ic]) => { const f = findItem(L, iid); if (f && !f.item.icon) f.item.icon = ic; }); });
       doc.seeded[op.key] = true; return;
     }
+    case 'tplMode': { // einmalig: eine Liste wird zur Vorlage, je Reise gibt es eine eigene Packliste daraus
+      doc.seeded = doc.seeded || {}; if (doc.seeded[op.key] || !doc.lists[op.l]) return;
+      doc.lists[op.l].tpl = true;
+      doc.seeded[op.key] = true; return;
+    }
+    case 'addTrip': { // neue Reise: Packliste als Kopie der Vorlage, alle Punkte abgewählt
+      const T = doc.lists[op.tpl]; if (!T || doc.lists[op.id]) return;
+      doc.lists[op.id] = { name: op.name, icon: T.icon || 'bag', color: T.color || op.color, done: T.done || 'Alles gepackt!', of: op.tpl, date: op.date || '', lastDone: null,
+        sections: T.sections.map((x, si) => ({ id: `${op.id}-s${si}`, title: x.title,
+          items: x.items.map((it, n) => { const c = { ...JSON.parse(JSON.stringify(it)), id: `${op.id}-${si}-${n}`, sel: false }; delete c.dueDone; return c; }) })) };
+      if (!doc.lists[op.id].sections.length) doc.lists[op.id].sections.push({ id: `${op.id}-s0`, title: '', items: [] });
+      return;
+    }
     case 'addList': {
       if (doc.lists[op.list.id]) return;
       doc.lists[op.list.id] = newList(op.list.id, op.list.name, op.list.icon);
@@ -266,6 +279,7 @@ function applyOp(doc, op) {
     case 'selectAll': L.sections.forEach(s => s.items.forEach(it => { it.sel = op.val; })); break;
     case 'lastDone': L.lastDone = op.date; break;
     case 'renameList': L.name = op.name; break;
+    case 'setDate': L.date = op.date; break;
     case 'mark': { L.marks = L.marks || {}; if (op.val) L.marks[op.i] = 1; else delete L.marks[op.i]; if (!Object.keys(L.marks).length) delete L.marks; break; }
     case 'markMany': { L.marks = L.marks || {}; op.ids.forEach(x => { L.marks[x] = 1; }); break; }
     case 'markReset': delete L.marks; break;
@@ -467,6 +481,31 @@ function renderStatus() {
 
 /* ---------- Hilfen für Listen ---------- */
 const isSel = it => it.sel !== false;
+/* Packlisten je Reise: eine Liste mit „tpl“ ist die Vorlage, jede Reise hat eine eigene Packliste daraus („of“ = Vorlage) */
+const isTpl = id => !!(view.lists[id] && view.lists[id].tpl);
+const tripOf = id => { const L = view.lists[id]; return L && L.of && view.lists[L.of] ? L.of : null; };
+const tripsOf = tpl => Object.keys(view.lists).filter(x => view.lists[x].of === tpl)
+  .sort((a, b) => { const da = view.lists[a].date || '9999', db = view.lists[b].date || '9999'; return da < db ? -1 : da > db ? 1 : (a < b ? -1 : 1); });
+const pad2 = n => String(n).padStart(2, '0');
+const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
+const dayText = iso => { const [y, mo, d] = iso.split('-').map(Number); return `${d}. ${MONTHS[mo - 1]} ${y}`; };
+function tripStat(id) {
+  const L = view.lists[id], st = runState(id);
+  const when = L.date ? dayText(L.date) + ' · ' : '';
+  if (!st.total) return when + 'noch nichts ausgewählt';
+  if (st.doneCount && !st.rest.length) return when + `alles gepackt (${st.total})`;
+  if (st.doneCount) return when + `${st.doneCount} von ${st.total} gepackt`;
+  return when + `${st.total} Punkt${st.total === 1 ? '' : 'e'} gewählt`;
+}
+function tplHomeStat(tpl) {
+  const ids = tripsOf(tpl), n = allItems(view.lists[tpl]).length;
+  if (!ids.length) return `Vorlage mit ${n} Punkt${n === 1 ? '' : 'en'} · noch keine Reise`;
+  const today = todayIso();
+  const run = ids.find(x => { const st = runState(x); return st.doneCount && st.rest.length; });
+  if (run) { const st = runState(run); return `${view.lists[run].name}: ${st.doneCount} von ${st.total} gepackt`; }
+  const next = ids.find(x => (view.lists[x].date || '') >= today) || ids[ids.length - 1];
+  return `${ids.length} Reise${ids.length === 1 ? '' : 'n'} · ${view.lists[next].name}${view.lists[next].date ? ' ' + dayText(view.lists[next].date) : ''}`;
+}
 function chip(r, extraCls = '') { return r ? `<span class="chip ${r} ${extraCls}">${PEOPLE[r]}</span>` : ''; }
 const refreshBtn = (light) => `<button class="iconbtn" data-act="refresh" aria-label="Aktualisieren">${I.refresh}</button>`;
 
@@ -507,6 +546,9 @@ function vHome() {
     const g = gr.name;
     const rows = gr.lists.map(meta).filter(Boolean).map(l => {
       const L = view.lists[l.id]; const items = allItems(L);
+      if (L.tpl) return `<a class="row" href="#/packen/${l.id}">
+        ${listIcon(l.icon, l.color)}
+        <span class="listtext"><span class="listname">${esc(l.name)}</span><span class="liststat">${esc(tplHomeStat(l.id))}</span></span>${I.chev}</a>`;
       const st = runState(l.id);
       let stat = items.length ? `${items.length} Punkt${items.length === 1 ? '' : 'e'}` + (st.total < items.length ? ` · ${st.total} gewählt` : '') : 'noch leer';
       if (st.started && st.rest.length) stat = `läuft: ${st.doneCount} von ${st.total} erledigt`;
@@ -544,12 +586,12 @@ function secListHtml(st, secNames, secOf, showDone) {
 /* Seite 2: Check */
 function vRun(id) {
   const m = meta(id), items = allItems(view.lists[id]);
-  const st = runState(id);
-  const head = (left) => `<div class="bar"><a class="back" href="#/">${I.back}Listen</a><div class="icons">${left}${refreshBtn()}${listIcons(id)}</div></div>`;
+  const st = runState(id), tp = tripOf(id), backHref = tp ? '#/packen/' + tp : '#/';
+  const head = (left) => `<div class="bar"><a class="back" href="${backHref}">${I.back}${tp ? 'Reisen' : 'Listen'}</a><div class="icons">${left}${refreshBtn()}${listIcons(id)}</div></div>`;
   if (!items.length || !st.total) {
     return `<div class="screen"><div class="run">${head('')}
       <div class="finished"><h2>${esc(m.name)}</h2>
-        <div class="sub">${items.length ? 'Für heute ist kein Punkt ausgewählt.' : 'Diese Liste ist noch leer.'}</div>
+        <div class="sub">${items.length ? (tp ? 'Für diese Reise ist noch nichts ausgewählt.' : 'Für heute ist kein Punkt ausgewählt.') : 'Diese Liste ist noch leer.'}</div>
         <a class="secondary" style="display:flex;align-items:center;justify-content:center;text-decoration:none;max-width:280px" href="#/liste/${id}/${items.length ? 'auswahl' : 'bearbeiten'}">${items.length ? 'Punkte auswählen' : 'Punkte hinzufügen'}</a></div>
     </div></div>`;
   }
@@ -579,7 +621,7 @@ function vRun(id) {
       </div>
       ${st.begun ? `<button class="primary" data-act="introClose">Weiter · Punkt ${st.pos} von ${st.total} ${I.arrow}</button>
       <div class="runlinks"><button class="later" data-act="restart">Neustart</button><a class="later" style="text-decoration:none" href="#/liste/${id}/auswahl">Auswahl ändern</a></div>`
-      : `<button class="primary" data-act="runStart">Check starten ${I.arrow}</button>`}
+      : `<button class="primary" data-act="runStart">${tp ? 'Packen starten' : 'Check starten'} ${I.arrow}</button>`}
       ${st.begun ? '' : `<a class="later" style="text-align:center;text-decoration:none;display:block;padding-top:12px" href="#/liste/${id}/auswahl">Auswahl ändern</a>`}
     </div></div>`;
   }
@@ -587,7 +629,7 @@ function vRun(id) {
     return `<div class="screen"><div class="run">${head('')}
       ${progress}
       <div class="finished"><div class="badge">${I.tick(44, '#fff', 1.8)}</div><h2>${esc(m.done)}</h2><div class="sub">Ende der Liste · alle ${st.total} Punkte erledigt.</div></div>
-      <a class="primary" href="#/" data-act="finish">Zur Übersicht</a>
+      <a class="primary" href="${backHref}" data-act="finish">${tp ? 'Zu den Reisen' : 'Zur Übersicht'}</a>
       <div class="runlinks"><button class="later" data-act="restart">Neustart</button></div>
     </div></div>`;
   }
@@ -669,22 +711,24 @@ function vSelect(id) {
   const allOn = items.length && sel === items.length;
   return `<div class="screen">
     <header class="top">
-      ${topBar(`#/liste/${id}`, 'Check', refreshBtn() + `<a class="iconbtn" href="#/liste/${id}/bearbeiten" aria-label="Liste bearbeiten">${I.edit}</a>`)}
-      <div class="titlerow"><div><h1>${esc(m.name)}</h1><div class="sub">Was prüfen wir heute?</div></div>
+      ${topBar(`#/liste/${id}`, tripOf(id) ? 'Packen' : 'Check', refreshBtn() + `<a class="iconbtn" href="#/liste/${id}/bearbeiten" aria-label="Liste bearbeiten">${I.edit}</a>`)}
+      <div class="titlerow"><div><h1>${esc(m.name)}</h1><div class="sub">${tripOf(id) ? 'Was kommt mit auf diese Reise?' : 'Was prüfen wir heute?'}</div></div>
         ${items.length ? `<div class="count">${sel} von ${items.length} gewählt</div>` : ''}</div>
       ${items.length ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ''}
     </header>
     <main class="content">${body}</main>
     ${items.length ? `<footer class="bottom">
-      <a class="primary" href="#/liste/${id}">Zum Check · ${sel} Punkt${sel === 1 ? '' : 'e'} ${I.arrow}</a>
+      <a class="primary" href="#/liste/${id}">${tripOf(id) ? 'Zum Packen' : 'Zum Check'} · ${sel} Punkt${sel === 1 ? '' : 'e'} ${I.arrow}</a>
       <div class="bottomrow"><button class="textbtn" data-act="selAll" data-val="${allOn ? 0 : 1}">${allOn ? 'Alle abwählen' : 'Alle auswählen'}</button><span data-status></span></div>
     </footer>` : `<a class="foot" href="#/einstellungen" data-status></a>`}
   </div>`;
 }
 
 function vEdit(id) {
-  const m = meta(id), L = view.lists[id];
-  const secs = L.sections.map((s, si) => `<section class="group" data-s="${s.id}">
+  const m = meta(id), L = view.lists[id], tpl = isTpl(id);
+  const filt = !!tripOf(id); // Reise-Packliste: nur gewählte Punkte bearbeiten, Rest unten „Aus der Vorlage hinzufügen“
+  const shown = s => filt ? s.items.filter(isSel) : s.items;
+  const secs = L.sections.filter(s => !filt || !s.items.length || shown(s).length).map((s, si) => `<section class="group" data-s="${s.id}">
     <div class="grouphead">
       <input class="sectitle" data-act="secTitle" data-s="${s.id}" value="${esc(s.title)}" placeholder="${L.sections.length > 1 ? 'Abschnitt benennen' : 'Abschnitt (optional)'}" aria-label="Name des Abschnitts" enterkeyhint="done">
       ${L.sections.length > 1 || s.items.length ? `<button class="smallbtn" data-act="delSection" data-s="${s.id}">${L.sections.length > 1 ? 'Abschnitt löschen' : 'Alle löschen'}</button>` : ''}
@@ -695,8 +739,9 @@ function vEdit(id) {
       <button class="later" data-act="delSecCancel">Abbrechen</button>
     </div>` : ''}
     <div class="card"><ul class="items" data-s="${s.id}">
-      ${s.items.map(it => `<li data-i="${it.id}"><div class="erow">
-        <button class="minus" data-act="delItem" data-i="${it.id}" aria-label="Punkt löschen"><span></span></button>
+      ${shown(s).map(it => `<li data-i="${it.id}"><div class="erow">
+        ${filt ? `<button class="minus" data-act="unselItem" data-i="${it.id}" aria-label="„${esc(it.text)}“ aus dieser Packliste nehmen"><span></span></button>`
+          : `<button class="minus" data-act="delItem" data-i="${it.id}" aria-label="Punkt löschen"><span></span></button>`}
         <button class="ipick ${it.icon ? '' : 'none'}" data-act="pickItemIcon" data-i="${it.id}" aria-label="Symbol für diesen Punkt">${ico(it.icon) || '+'}</button>
         <div class="etext"><textarea rows="1" data-act="itemText" data-i="${it.id}" aria-label="Punkt umbenennen" enterkeyhint="done">${esc(it.text)}</textarea>
           <textarea rows="1" class="note" data-act="itemNote" data-i="${it.id}" aria-label="Erklärung zu „${esc(it.text)}“" placeholder="Erklärung …">${esc(it.note || '')}</textarea>${it.due ? dueBadge(it.due, 'duebadge', it.dueDone) : ''}</div>
@@ -725,11 +770,14 @@ function vEdit(id) {
     </div></section>`).join('');
   return `<div class="screen">
     <header class="top">
-      <div class="bar"><a class="back" href="#/liste/${id}">${I.back}Check</a><div class="icons">${refreshBtn()}<a class="iconbtn" href="#/liste/${id}/auswahl" aria-label="Auswahl">${I.select}</a><a class="textbtn strong" href="#/liste/${id}">Fertig</a></div></div>
-      <h1>${esc(m.name)} bearbeiten</h1>
+      ${tpl ? `<div class="bar"><a class="back" href="#/packen/${id}">${I.back}Reisen</a><div class="icons">${refreshBtn()}<a class="textbtn strong" href="#/packen/${id}">Fertig</a></div></div>
+      <h1>Vorlage bearbeiten</h1><div class="sub">${esc(m.name)} · neue Reisen starten als Kopie davon.</div>`
+      : `<div class="bar"><a class="back" href="#/liste/${id}">${I.back}${filt ? 'Packen' : 'Check'}</a><div class="icons">${refreshBtn()}<a class="iconbtn" href="#/liste/${id}/auswahl" aria-label="Auswahl">${I.select}</a><a class="textbtn strong" href="#/liste/${id}">Fertig</a></div></div>
+      <h1>${esc(m.name)} bearbeiten</h1>`}
     </header>
     <main class="content">${secs}
       <button class="dashed" data-act="addSection">Abschnitt hinzufügen</button>
+      ${filt ? reserveHtml(id) : ''}
       ${pasteOpen === id ? `<form class="card pastebox" data-act="paste">
         <label for="pastetext" class="pickhead">Mehrere Punkte einfügen</label>
         <textarea id="pastetext" rows="8" placeholder="Eine Zeile pro Punkt, z. B.&#10;## Abschnitt&#10;Stichwort | Erklärung | Symbol"></textarea>
@@ -742,7 +790,60 @@ function vEdit(id) {
   </div>`;
 }
 
-let iconPick = null, itemPick = null, itemMenu = null, pasteOpen = null, secDel = null;
+let iconPick = null, itemPick = null, itemMenu = null, pasteOpen = null, secDel = null, reserveOpen = false, tripsEdit = false;
+/* Weitere Punkte einer Reise: abgewählte Punkte dieser Packliste und Punkte der Vorlage, die hier noch fehlen */
+function reserveHtml(id) {
+  const L = view.lists[id], T = view.lists[tripOf(id)];
+  const key = it => it.text.trim().toLowerCase() + '|' + (it.resp || ''); // gleicher Name mit anderer Zuständigkeit zählt als eigener Punkt
+  const have = new Set(allItems(L).map(key));
+  const bySec = new Map(); const put = (title, row) => { const k = title || ''; if (!bySec.has(k)) bySec.set(k, []); bySec.get(k).push(row); };
+  L.sections.forEach(s => s.items.filter(it => !isSel(it)).forEach(it => put(s.title, { act: 'selItem', i: it.id, it })));
+  if (T) T.sections.forEach(s => s.items.filter(it => !have.has(key(it))).forEach(it => put(s.title, { act: 'addFromTpl', i: it.id, it })));
+  const n = [...bySec.values()].reduce((a, r) => a + r.length, 0);
+  if (!n) return '';
+  return `<section class="group reserve"><button class="reservehead" data-act="reserveToggle">
+      <span>Aus der Vorlage hinzufügen <span class="rcount">${n}</span></span><span aria-hidden="true">${reserveOpen ? '▴' : '▾'}</span></button>
+    ${reserveOpen ? [...bySec.entries()].map(([title, rows]) => `<div class="grouphead"><span class="grouptitle">${esc(title || 'Ohne Abschnitt')}</span></div>
+      <div class="card"><ul>${rows.map(r => `<li><button class="row" data-act="${r.act}" data-i="${r.i}"><span class="plusbtn" aria-hidden="true">+</span>${itemIcon(r.it.icon)}<span class="label">${esc(r.it.text)}</span>${chip(r.it.resp)}</button></li>`).join('')}</ul></div>`).join('') : ''}
+  </section>`;
+}
+
+/* Packliste mit Vorlage: Reisen, je Reise eine eigene Packliste */
+function vTrips(tpl) {
+  const m = meta(tpl), ids = tripsOf(tpl), n = allItems(view.lists[tpl]).length;
+  const rows = tripsEdit
+    ? `<ul class="items">${ids.map(id => { const L = view.lists[id]; return `<li data-i="${id}"><div class="erow">
+        <button class="minus" data-act="delList" data-l="${id}" aria-label="Reise „${esc(L.name)}“ löschen"><span></span></button>
+        <div class="etext"><textarea rows="1" data-act="listName" data-l="${id}" aria-label="Reise umbenennen" enterkeyhint="done">${esc(L.name)}</textarea>
+          <label class="ldate"><span>Abreise</span><input type="date" data-act="tripDate" data-l="${id}" value="${esc(L.date || '')}"></label></div>
+      </div></li>`; }).join('')}</ul>`
+    : ids.map(id => `<a class="row" href="#/liste/${id}" data-act="openList" data-l="${id}">
+        ${listIcon(m.icon, m.color)}
+        <span class="listtext"><span class="listname">${esc(view.lists[id].name)}</span><span class="liststat">${esc(tripStat(id))}</span></span>${I.chev}</a>`).join('');
+  return `<div class="screen">
+    <header class="top">
+      ${topBar('#/', 'Listen', refreshBtn() + (tripsEdit ? `<button class="textbtn strong" data-act="tripsEdit">Fertig</button>` : `<button class="iconbtn" data-act="tripsEdit" aria-label="Reisen bearbeiten">${I.edit}</button>`))}
+      <div class="titlerow"><div><h1>${esc(m.name)}</h1><div class="sub">Je Reise eine eigene Packliste</div></div></div>
+    </header>
+    <main class="content">
+      <section class="group"><div class="grouphead"><span class="grouptitle">Reisen</span></div>
+        <div class="card">${rows || '<div class="empty">Noch keine Reise angelegt.</div>'}
+          <form class="addrow" data-act="addTrip" data-s="${tpl}"><span class="plus" aria-hidden="true">+</span>
+            <label class="sr" for="addtrip">Neue Reise</label>
+            <input id="addtrip" placeholder="Neue Reise, z. B. Sommer 2027" enterkeyhint="done" autocomplete="off"></form>
+        </div>
+        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Mit dem roten Knopf wird eine Reise samt Packliste gelöscht – die Vorlage bleibt.'
+          : 'Eine neue Reise bekommt eine eigene Packliste als Kopie der Vorlage, mit allen Punkten abgewählt. Danach wählt ihr aus, was mitkommt.'}</p>
+      </section>
+      <section class="group"><div class="grouphead"><span class="grouptitle">Vorlage</span></div>
+        <div class="card"><a class="row" href="#/liste/${tpl}/bearbeiten">${listIcon('list', 'grau')}
+          <span class="listtext"><span class="listname">Vorlage bearbeiten</span><span class="liststat">${n} Punkt${n === 1 ? '' : 'e'} · gilt für neue Reisen</span></span>${I.chev}</a></div>
+        <p class="hint">Änderungen an der Vorlage wirken auf neue Reisen. In einer bestehenden Reise holt ihr fehlende Punkte beim Bearbeiten unten über „Aus der Vorlage hinzufügen“.</p>
+      </section>
+    </main>
+    <a class="foot" href="#/einstellungen" data-status></a>
+  </div>`;
+}
 function vLists() {
   const groups = view.groups.map((g, gi) => `<section class="group" data-s="${g.id}">
     <div class="grouphead">
@@ -835,6 +936,8 @@ function vSettings() {
 function route() {
   const h = location.hash.replace(/^#\/?/, '').split('/');
   if (h[0] === 'listen') return { v: 'lists' };
+  if (h[0] === 'packen' && meta(h[1]) && isTpl(h[1])) return { v: 'trips', id: h[1] };
+  if (h[0] === 'liste' && meta(h[1]) && isTpl(h[1]) && h[2] !== 'bearbeiten') return { v: 'trips', id: h[1] };
   if (h[0] === 'liste' && meta(h[1])) return { v: h[2] === 'auswahl' ? 'select' : h[2] === 'bearbeiten' ? 'edit' : 'run', id: h[1] };
   if (h[0] === 'einstellungen') return { v: 'settings' };
   return { v: 'home' };
@@ -863,7 +966,7 @@ function applyTheme(r) {
 function render() {
   const r = route(); const key = r.v + (r.id || '');
   const sy = key === lastRouteKey ? window.scrollY : 0;
-  const html = !connected() ? vLogin() : r.v === 'select' ? vSelect(r.id) : r.v === 'run' ? vRun(r.id) : r.v === 'edit' ? vEdit(r.id) : r.v === 'settings' ? vSettings() : r.v === 'lists' ? vLists() : vHome();
+  const html = !connected() ? vLogin() : r.v === 'select' ? vSelect(r.id) : r.v === 'run' ? vRun(r.id) : r.v === 'edit' ? vEdit(r.id) : r.v === 'settings' ? vSettings() : r.v === 'lists' ? vLists() : r.v === 'trips' ? vTrips(r.id) : vHome();
   applyTheme(r);
   $('#app').innerHTML = html;
   renderStatus();
@@ -917,6 +1020,11 @@ document.addEventListener('click', e => {
       const run = runs[id] || (runs[id] = { done: [], started: true });
       const st = runState(id); run.cursor = st.nextOpen(st.seq.indexOf(el.dataset.i), false); saveRuns(); render(); break;
     }
+    case 'tripsEdit': tripsEdit = !tripsEdit; render(); break;
+    case 'reserveToggle': reserveOpen = !reserveOpen; render(); break;
+    case 'unselItem': { const f = findItem(view.lists[id], el.dataset.i); if (f) { commit({ t: 'editItem', l: id, i: f.item.id, patch: { sel: false } }); toast(`„${f.item.text}“ herausgenommen – unten wieder hinzufügbar`); } break; }
+    case 'selItem': { const f = findItem(view.lists[id], el.dataset.i); if (f) { commit({ t: 'editItem', l: id, i: f.item.id, patch: { sel: true } }); toast(`„${f.item.text}“ hinzugefügt`); } break; }
+    case 'addFromTpl': { const tp = tripOf(id), f = tp && findItem(view.lists[tp], el.dataset.i); if (f) { commit({ t: 'copyItem', l: tp, i: f.item.id, to: id, id: 'i-' + uid() }); toast(`„${f.item.text}“ hinzugefügt`); } break; }
     case 'secPick': secPick = id; render(); break;
     case 'introOpen': introView = id; render(); break;
     case 'introClose': introView = null; render(); break;
@@ -1070,6 +1178,13 @@ document.addEventListener('submit', async e => {
     pasteOpen = null; commitMany(ops); toast(`${n} Punkt${n === 1 ? '' : 'e'} eingefügt`);
     return;
   }
+  if (f.dataset.act === 'addTrip') {
+    const inp = f.querySelector('input'), name = inp.value.trim(), tpl = f.dataset.s; if (!name || !isTpl(tpl)) return;
+    const nid = 'r-' + uid(); inp.blur();
+    commit({ t: 'addTrip', tpl, id: nid, name, color: meta(tpl).color });
+    location.hash = `#/liste/${nid}/auswahl`; toast('Aus der Vorlage angelegt – jetzt auswählen, was mitkommt');
+    return;
+  }
   if (f.dataset.act === 'addList') {
     const inp = f.querySelector('input'), name = inp.value.trim(); if (!name) return;
     commit({ t: 'addList', g: f.dataset.s, list: { id: 'l-' + uid(), name, icon: 'list' } });
@@ -1089,6 +1204,11 @@ document.addEventListener('change', async e => {
   if (e.target.matches('input[data-due]')) {
     const r = route(), f = findItem(view.lists[r.id], e.target.dataset.due), v = e.target.value || '';
     if (f && v !== (f.item.due || '')) commit({ t: 'editItem', l: r.id, i: f.item.id, patch: { due: v } });
+    return;
+  }
+  if (e.target.matches('input[data-act="tripDate"]')) {
+    const L = view.lists[e.target.dataset.l], v = e.target.value || '';
+    if (L && v !== (L.date || '')) commit({ t: 'setDate', l: e.target.dataset.l, date: v });
     return;
   }
   if (e.target.id !== 'importfile') return;
@@ -1148,7 +1268,7 @@ document.addEventListener('pointercancel', endDrag);
 
 /* ---------- Start ---------- */
 /* Neue Version der Seite erkennen und laden (iPhone hält sonst die alte im Speicher) */
-const APP_VERSION = 51;
+const APP_VERSION = 52;
 async function checkUpdate() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -1170,6 +1290,7 @@ async function boot() {
   Object.keys(SEED_SECTIONS).forEach(l => { if (!(view.seeded && view.seeded['sections-' + l])) store.pending.push({ t: 'seedSections', l, sections: SEED_SECTIONS[l] }); });
   Object.keys(SEED_ICONS).forEach(l => { if (!(view.seeded && view.seeded['icons-' + l])) { store.pending.push({ t: 'seedIcons', l, icons: SEED_ICONS[l] }); } });
   [PRESET_ICONS, PRESET_ICONS_SACHEN].forEach(P => { if (!(view.seeded && view.seeded[P.key])) store.pending.push({ t: 'presetIcons', key: P.key, map: P.map }); });
+  if (!(view.seeded && view.seeded['tpl-sachen'])) store.pending.push({ t: 'tplMode', key: 'tpl-sachen', l: 'sachen' });
   if (!(view.seeded && view.seeded['resp-beide'])) store.pending.push({ t: 'respDefault', key: 'resp-beide' });
   if (!(view.seeded && view.seeded['swap-rain'])) store.pending.push({ t: 'swapIcon', key: 'swap-rain', l: 'sachen', i: 'seed-sachen-4-3', from: 'umbrella', to: 'rainshirt' });
   if (!(view.seeded && view.seeded['swap-bikini'])) store.pending.push({ t: 'swapIcon', key: 'swap-bikini', l: 'sachen', i: 'seed-sachen-4-5', from: 'sun', to: 'bikini' });
