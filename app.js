@@ -823,9 +823,7 @@ function vTrips(tpl) {
         <div class="etext"><textarea rows="1" data-act="listName" data-l="${id}" aria-label="Reise umbenennen" enterkeyhint="done">${esc(L.name)}</textarea>
           <label class="ldate"><span>Abreise</span><input type="date" data-act="tripDate" data-l="${id}" value="${esc(L.date || '')}"></label>
           ${L.date ? `<button class="textbtn" data-act="clearTripDate" data-l="${id}" style="align-self:flex-start;padding:0 0 6px">Datum entfernen</button>` : ''}</div>
-        ${L.date || undated.length < 2 ? '' : `<span class="icons">
-          <button class="iconbtn small" data-act="tripMove" data-l="${id}" data-dir="-1" aria-label="„${esc(L.name)}“ nach oben" ${undated.indexOf(id) ? '' : 'disabled'}>${I.up}</button>
-          <button class="iconbtn small" data-act="tripMove" data-l="${id}" data-dir="1" aria-label="„${esc(L.name)}“ nach unten" ${undated.indexOf(id) < undated.length - 1 ? '' : 'disabled'}>${I.down}</button></span>`}
+        ${L.date || undated.length < 2 ? '' : `<span class="handle" data-drag="${id}" aria-label="„${esc(L.name)}“ verschieben">${I.handle}</span>`}
       </div></li>`; }).join('')}</ul>`
     : ids.map(id => `<a class="row" href="#/liste/${id}" data-act="openList" data-l="${id}">
         ${listIcon(m.icon, m.color)}
@@ -842,7 +840,7 @@ function vTrips(tpl) {
             <label class="sr" for="addtrip">Neue Reise</label>
             <input id="addtrip" placeholder="Neue Reise, z. B. Sommer 2027" enterkeyhint="done" autocomplete="off"></form>
         </div>
-        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Reisen ohne Datum stehen unten, ihre Reihenfolge legt ihr mit den Pfeilen fest – die oberste gilt als nächste Reise, solange keine Reise mit Datum ansteht. Mit dem roten Knopf wird eine Reise samt ihrer Liste gelöscht – die Vorlage bleibt.'
+        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Reisen ohne Datum stehen unten, ihre Reihenfolge legt ihr fest, indem ihr sie rechts an den Strichen zieht – die oberste gilt als nächste Reise, solange keine Reise mit Datum ansteht. Mit dem roten Knopf wird eine Reise samt ihrer Liste gelöscht – die Vorlage bleibt.'
           : `Eine neue Reise bekommt eine eigene ${packs(tpl) ? 'Packliste' : 'Liste'} als Kopie der Vorlage, mit allen Punkten abgewählt. Danach wählt ihr aus, was ${packs(tpl) ? 'mitkommt' : 'diesmal geprüft wird'}.`}</p>
       </section>
       <section class="group"><div class="grouphead"><span class="grouptitle">Vorlage</span></div>
@@ -1032,12 +1030,6 @@ document.addEventListener('click', e => {
     }
     case 'tripsEdit': tripsEdit = !tripsEdit; render(); break;
     case 'clearTripDate': { const L = view.lists[el.dataset.l]; if (L && L.date) { commit({ t: 'setDate', l: el.dataset.l, date: '' }); toast(`Datum bei „${L.name}“ entfernt`); } break; }
-    case 'tripMove': {
-      const tpl = id, L = view.lists[el.dataset.l]; if (!L || !isTpl(tpl)) break;
-      const und = tripsOf(tpl).filter(x => !view.lists[x].date), i = und.indexOf(el.dataset.l), j = i + Number(el.dataset.dir);
-      if (i < 0 || j < 0 || j >= und.length) break;
-      [und[i], und[j]] = [und[j], und[i]]; commit({ t: 'tripOrder', l: tpl, ids: und }); break;
-    }
     case 'reserveToggle': reserveOpen = !reserveOpen; render(); break;
     case 'unselItem': { const f = findItem(view.lists[id], el.dataset.i); if (f) { commit({ t: 'editItem', l: id, i: f.item.id, patch: { sel: false } }); toast(`„${f.item.text}“ herausgenommen – unten wieder hinzufügbar`); } break; }
     case 'selItem': { const f = findItem(view.lists[id], el.dataset.i); if (f) { commit({ t: 'editItem', l: id, i: f.item.id, patch: { sel: true } }); toast(`„${f.item.text}“ hinzugefügt`); } break; }
@@ -1273,9 +1265,15 @@ document.addEventListener('pointermove', e => {
 function endDrag() {
   if (!drag) return;
   const { li, ph, id } = drag; drag = null;
+  if (!ph.parentElement) { li.remove(); render(); return; } // Seite wurde beim Ziehen neu gezeichnet
   const ul = ph.parentElement; const sid = ul.dataset.s;
   let nxt = ph.nextElementSibling; while (nxt && (nxt === li || nxt.classList.contains('placeholder'))) nxt = nxt.nextElementSibling;
   const before = nxt ? nxt.dataset.i : null;
+  if (route().v === 'trips') { // Reisen ohne Datum: neue Reihenfolge aus der Liste ablesen
+    const tpl = route().id, order = [...ul.children].map(x => x === ph ? id : x.dataset.i === id ? null : x.dataset.i); // auch falls die Seite beim Ziehen neu gezeichnet wurde
+    const und = order.filter(x => x && view.lists[x] && !view.lists[x].date);
+    li.remove(); ph.remove(); commit({ t: 'tripOrder', l: tpl, ids: und }); return;
+  }
   li.remove(); ph.remove();
   if (route().v === 'lists') commit({ t: 'moveList', l: id, g: sid, before });
   else commit({ t: 'moveItem', l: route().id, i: id, s: sid, before });
@@ -1285,7 +1283,7 @@ document.addEventListener('pointercancel', endDrag);
 
 /* ---------- Start ---------- */
 /* Neue Version der Seite erkennen und laden (iPhone hält sonst die alte im Speicher) */
-const APP_VERSION = 56;
+const APP_VERSION = 57;
 async function checkUpdate() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
