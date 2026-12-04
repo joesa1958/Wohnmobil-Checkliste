@@ -484,6 +484,8 @@ const isSel = it => it.sel !== false;
 /* Packlisten je Reise: eine Liste mit „tpl“ ist die Vorlage, jede Reise hat eine eigene Packliste daraus („of“ = Vorlage) */
 const isTpl = id => !!(view.lists[id] && view.lists[id].tpl);
 const tripOf = id => { const L = view.lists[id]; return L && L.of && view.lists[L.of] ? L.of : null; };
+const packs = id => /pack/i.test((view.lists[tripOf(id) || id] || {}).name || ''); // Packliste: „gepackt“; sonst (z. B. WoMo-Check): „erledigt“
+const doneWord = id => packs(id) ? 'gepackt' : 'erledigt';
 const tripsOf = tpl => Object.keys(view.lists).filter(x => view.lists[x].of === tpl)
   .sort((a, b) => { const da = view.lists[a].date || '9999', db = view.lists[b].date || '9999'; return da < db ? -1 : da > db ? 1 : (a < b ? -1 : 1); });
 const pad2 = n => String(n).padStart(2, '0');
@@ -493,8 +495,8 @@ function tripStat(id) {
   const L = view.lists[id], st = runState(id);
   const when = L.date ? dayText(L.date) + ' · ' : '';
   if (!st.total) return when + 'noch nichts ausgewählt';
-  if (st.doneCount && !st.rest.length) return when + `alles gepackt (${st.total})`;
-  if (st.doneCount) return when + `${st.doneCount} von ${st.total} gepackt`;
+  if (st.doneCount && !st.rest.length) return when + `alles ${doneWord(id)} (${st.total})`;
+  if (st.doneCount) return when + `${st.doneCount} von ${st.total} ${doneWord(id)}`;
   return when + `${st.total} Punkt${st.total === 1 ? '' : 'e'} gewählt`;
 }
 function tplHomeStat(tpl) {
@@ -502,7 +504,7 @@ function tplHomeStat(tpl) {
   if (!ids.length) return `Vorlage mit ${n} Punkt${n === 1 ? '' : 'en'} · noch keine Reise`;
   const today = todayIso();
   const run = ids.find(x => { const st = runState(x); return st.doneCount && st.rest.length; });
-  if (run) { const st = runState(run); return `${view.lists[run].name}: ${st.doneCount} von ${st.total} gepackt`; }
+  if (run) { const st = runState(run); return `${view.lists[run].name}: ${st.doneCount} von ${st.total} ${doneWord(tpl)}`; }
   const next = ids.find(x => (view.lists[x].date || '') >= today) || ids[ids.length - 1];
   return `${ids.length} Reise${ids.length === 1 ? '' : 'n'} · ${view.lists[next].name}${view.lists[next].date ? ' ' + dayText(view.lists[next].date) : ''}`;
 }
@@ -621,7 +623,7 @@ function vRun(id) {
       </div>
       ${st.begun ? `<button class="primary" data-act="introClose">Weiter · Punkt ${st.pos} von ${st.total} ${I.arrow}</button>
       <div class="runlinks"><button class="later" data-act="restart">Neustart</button><a class="later" style="text-decoration:none" href="#/liste/${id}/auswahl">Auswahl ändern</a></div>`
-      : `<button class="primary" data-act="runStart">${tp ? 'Packen starten' : 'Check starten'} ${I.arrow}</button>`}
+      : `<button class="primary" data-act="runStart">${tp && packs(id) ? 'Packen starten' : 'Check starten'} ${I.arrow}</button>`}
       ${st.begun ? '' : `<a class="later" style="text-align:center;text-decoration:none;display:block;padding-top:12px" href="#/liste/${id}/auswahl">Auswahl ändern</a>`}
     </div></div>`;
   }
@@ -711,14 +713,14 @@ function vSelect(id) {
   const allOn = items.length && sel === items.length;
   return `<div class="screen">
     <header class="top">
-      ${topBar(`#/liste/${id}`, tripOf(id) ? 'Packen' : 'Check', refreshBtn() + `<a class="iconbtn" href="#/liste/${id}/bearbeiten" aria-label="Liste bearbeiten">${I.edit}</a>`)}
-      <div class="titlerow"><div><h1>${esc(m.name)}</h1><div class="sub">${tripOf(id) ? 'Was kommt mit auf diese Reise?' : 'Was prüfen wir heute?'}</div></div>
+      ${topBar(`#/liste/${id}`, tripOf(id) && packs(id) ? 'Packen' : 'Check', refreshBtn() + `<a class="iconbtn" href="#/liste/${id}/bearbeiten" aria-label="Liste bearbeiten">${I.edit}</a>`)}
+      <div class="titlerow"><div><h1>${esc(m.name)}</h1><div class="sub">${tripOf(id) ? (packs(id) ? 'Was kommt mit auf diese Reise?' : 'Was prüfen wir vor dieser Reise?') : 'Was prüfen wir heute?'}</div></div>
         ${items.length ? `<div class="count">${sel} von ${items.length} gewählt</div>` : ''}</div>
       ${items.length ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ''}
     </header>
     <main class="content">${body}</main>
     ${items.length ? `<footer class="bottom">
-      <a class="primary" href="#/liste/${id}">${tripOf(id) ? 'Zum Packen' : 'Zum Check'} · ${sel} Punkt${sel === 1 ? '' : 'e'} ${I.arrow}</a>
+      <a class="primary" href="#/liste/${id}">${tripOf(id) && packs(id) ? 'Zum Packen' : 'Zum Check'} · ${sel} Punkt${sel === 1 ? '' : 'e'} ${I.arrow}</a>
       <div class="bottomrow"><button class="textbtn" data-act="selAll" data-val="${allOn ? 0 : 1}">${allOn ? 'Alle abwählen' : 'Alle auswählen'}</button><span data-status></span></div>
     </footer>` : `<a class="foot" href="#/einstellungen" data-status></a>`}
   </div>`;
@@ -740,7 +742,7 @@ function vEdit(id) {
     </div>` : ''}
     <div class="card"><ul class="items" data-s="${s.id}">
       ${shown(s).map(it => `<li data-i="${it.id}"><div class="erow">
-        ${filt ? `<button class="minus" data-act="unselItem" data-i="${it.id}" aria-label="„${esc(it.text)}“ aus dieser Packliste nehmen"><span></span></button>`
+        ${filt ? `<button class="minus" data-act="unselItem" data-i="${it.id}" aria-label="„${esc(it.text)}“ aus dieser Liste nehmen"><span></span></button>`
           : `<button class="minus" data-act="delItem" data-i="${it.id}" aria-label="Punkt löschen"><span></span></button>`}
         <button class="ipick ${it.icon ? '' : 'none'}" data-act="pickItemIcon" data-i="${it.id}" aria-label="Symbol für diesen Punkt">${ico(it.icon) || '+'}</button>
         <div class="etext"><textarea rows="1" data-act="itemText" data-i="${it.id}" aria-label="Punkt umbenennen" enterkeyhint="done">${esc(it.text)}</textarea>
@@ -772,7 +774,7 @@ function vEdit(id) {
     <header class="top">
       ${tpl ? `<div class="bar"><a class="back" href="#/packen/${id}">${I.back}Reisen</a><div class="icons">${refreshBtn()}<a class="textbtn strong" href="#/packen/${id}">Fertig</a></div></div>
       <h1>Vorlage bearbeiten</h1><div class="sub">${esc(m.name)} · neue Reisen starten als Kopie davon.</div>`
-      : `<div class="bar"><a class="back" href="#/liste/${id}">${I.back}${filt ? 'Packen' : 'Check'}</a><div class="icons">${refreshBtn()}<a class="iconbtn" href="#/liste/${id}/auswahl" aria-label="Auswahl">${I.select}</a><a class="textbtn strong" href="#/liste/${id}">Fertig</a></div></div>
+      : `<div class="bar"><a class="back" href="#/liste/${id}">${I.back}${filt && packs(id) ? 'Packen' : 'Check'}</a><div class="icons">${refreshBtn()}<a class="iconbtn" href="#/liste/${id}/auswahl" aria-label="Auswahl">${I.select}</a><a class="textbtn strong" href="#/liste/${id}">Fertig</a></div></div>
       <h1>${esc(m.name)} bearbeiten</h1>`}
     </header>
     <main class="content">${secs}
@@ -823,7 +825,7 @@ function vTrips(tpl) {
   return `<div class="screen">
     <header class="top">
       ${topBar('#/', 'Listen', refreshBtn() + (tripsEdit ? `<button class="textbtn strong" data-act="tripsEdit">Fertig</button>` : `<button class="iconbtn" data-act="tripsEdit" aria-label="Reisen bearbeiten">${I.edit}</button>`))}
-      <div class="titlerow"><div><h1>${esc(m.name)}</h1><div class="sub">Je Reise eine eigene Packliste</div></div></div>
+      <div class="titlerow"><div><h1>${esc(m.name)}</h1><div class="sub">Je Reise eine eigene ${packs(tpl) ? 'Packliste' : 'Liste'}</div></div></div>
     </header>
     <main class="content">
       <section class="group"><div class="grouphead"><span class="grouptitle">Reisen</span></div>
@@ -832,8 +834,8 @@ function vTrips(tpl) {
             <label class="sr" for="addtrip">Neue Reise</label>
             <input id="addtrip" placeholder="Neue Reise, z. B. Sommer 2027" enterkeyhint="done" autocomplete="off"></form>
         </div>
-        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Mit dem roten Knopf wird eine Reise samt Packliste gelöscht – die Vorlage bleibt.'
-          : 'Eine neue Reise bekommt eine eigene Packliste als Kopie der Vorlage, mit allen Punkten abgewählt. Danach wählt ihr aus, was mitkommt.'}</p>
+        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Mit dem roten Knopf wird eine Reise samt ihrer Liste gelöscht – die Vorlage bleibt.'
+          : `Eine neue Reise bekommt eine eigene ${packs(tpl) ? 'Packliste' : 'Liste'} als Kopie der Vorlage, mit allen Punkten abgewählt. Danach wählt ihr aus, was ${packs(tpl) ? 'mitkommt' : 'diesmal geprüft wird'}.`}</p>
       </section>
       <section class="group"><div class="grouphead"><span class="grouptitle">Vorlage</span></div>
         <div class="card"><a class="row" href="#/liste/${tpl}/bearbeiten">${listIcon('list', 'grau')}
@@ -1182,7 +1184,7 @@ document.addEventListener('submit', async e => {
     const inp = f.querySelector('input'), name = inp.value.trim(), tpl = f.dataset.s; if (!name || !isTpl(tpl)) return;
     const nid = 'r-' + uid(); inp.blur();
     commit({ t: 'addTrip', tpl, id: nid, name, color: meta(tpl).color });
-    location.hash = `#/liste/${nid}/auswahl`; toast('Aus der Vorlage angelegt – jetzt auswählen, was mitkommt');
+    location.hash = `#/liste/${nid}/auswahl`; toast(`Aus der Vorlage angelegt – jetzt auswählen, was ${packs(tpl) ? 'mitkommt' : 'geprüft wird'}`);
     return;
   }
   if (f.dataset.act === 'addList') {
@@ -1268,7 +1270,7 @@ document.addEventListener('pointercancel', endDrag);
 
 /* ---------- Start ---------- */
 /* Neue Version der Seite erkennen und laden (iPhone hält sonst die alte im Speicher) */
-const APP_VERSION = 52;
+const APP_VERSION = 53;
 async function checkUpdate() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
@@ -1291,6 +1293,7 @@ async function boot() {
   Object.keys(SEED_ICONS).forEach(l => { if (!(view.seeded && view.seeded['icons-' + l])) { store.pending.push({ t: 'seedIcons', l, icons: SEED_ICONS[l] }); } });
   [PRESET_ICONS, PRESET_ICONS_SACHEN].forEach(P => { if (!(view.seeded && view.seeded[P.key])) store.pending.push({ t: 'presetIcons', key: P.key, map: P.map }); });
   if (!(view.seeded && view.seeded['tpl-sachen'])) store.pending.push({ t: 'tplMode', key: 'tpl-sachen', l: 'sachen' });
+  if (!(view.seeded && view.seeded['tpl-womo'])) store.pending.push({ t: 'tplMode', key: 'tpl-womo', l: 'womo' }); // „WoMo Check vor der Reise“
   if (!(view.seeded && view.seeded['resp-beide'])) store.pending.push({ t: 'respDefault', key: 'resp-beide' });
   if (!(view.seeded && view.seeded['swap-rain'])) store.pending.push({ t: 'swapIcon', key: 'swap-rain', l: 'sachen', i: 'seed-sachen-4-3', from: 'umbrella', to: 'rainshirt' });
   if (!(view.seeded && view.seeded['swap-bikini'])) store.pending.push({ t: 'swapIcon', key: 'swap-bikini', l: 'sachen', i: 'seed-sachen-4-5', from: 'sun', to: 'bikini' });
