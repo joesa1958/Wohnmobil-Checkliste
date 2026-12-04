@@ -499,14 +499,13 @@ function tripStat(id) {
   if (st.doneCount) return when + `${st.doneCount} von ${st.total} ${doneWord(id)}`;
   return when + `${st.total} Punkt${st.total === 1 ? '' : 'e'} gewählt`;
 }
-function tplHomeStat(tpl) {
-  const ids = tripsOf(tpl), n = allItems(view.lists[tpl]).length;
-  if (!ids.length) return `Vorlage mit ${n} Punkt${n === 1 ? '' : 'en'} · noch keine Reise`;
+function tplHomeStat(tpl) { // Startseite: nur die nächste Reise mit Name und Datum (bei laufendem Check mit Stand)
+  const ids = tripsOf(tpl);
+  if (!ids.length) return 'Noch keine Reise angelegt';
   const today = todayIso();
-  const run = ids.find(x => { const st = runState(x); return st.doneCount && st.rest.length; });
-  if (run) { const st = runState(run); return `${view.lists[run].name}: ${st.doneCount} von ${st.total} ${doneWord(tpl)}`; }
-  const next = ids.find(x => (view.lists[x].date || '') >= today) || ids[ids.length - 1];
-  return `${ids.length} Reise${ids.length === 1 ? '' : 'n'} · ${view.lists[next].name}${view.lists[next].date ? ' ' + dayText(view.lists[next].date) : ''}`;
+  const next = ids.find(x => (view.lists[x].date || '9999') >= today) || ids[ids.length - 1], L = view.lists[next], st = runState(next);
+  const prog = st.doneCount && st.rest.length ? ` · ${st.doneCount} von ${st.total} ${doneWord(tpl)}` : '';
+  return `Nächste Reise: ${L.name}${L.date ? ' · ' + dayText(L.date) : ''}${prog}`;
 }
 function chip(r, extraCls = '') { return r ? `<span class="chip ${r} ${extraCls}">${PEOPLE[r]}</span>` : ''; }
 const refreshBtn = (light) => `<button class="iconbtn" data-act="refresh" aria-label="Aktualisieren">${I.refresh}</button>`;
@@ -1270,7 +1269,7 @@ document.addEventListener('pointercancel', endDrag);
 
 /* ---------- Start ---------- */
 /* Neue Version der Seite erkennen und laden (iPhone hält sonst die alte im Speicher) */
-const APP_VERSION = 53;
+const APP_VERSION = 54;
 async function checkUpdate() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
