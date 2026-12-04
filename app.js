@@ -172,6 +172,16 @@ function ensureLists(doc) {
     if (!doc.lists[id]) { const d = LISTS.find(x => x.id === id) || {}; doc.lists[id] = newList(id, d.name || 'Neue Liste', d.icon || 'list', d.done); }
     if (!doc.lists[id].sections.length) doc.lists[id].sections.push({ id: 's-' + id, title: '', items: [] });
   }));
+  // Gemeinsame Reisen für alle Vorlagen: Reise-Listen ohne gemeinsame Reise werden verknüpft (gleicher Name = gleiche Reise)
+  doc.trips = Array.isArray(doc.trips) ? doc.trips : [];
+  Object.keys(doc.lists).sort().forEach(lid => {
+    const L = doc.lists[lid]; if (!L.of || (L.trip && doc.trips.some(t => t.id === L.trip))) return;
+    const key = (L.name || '').trim().toLowerCase();
+    let t = doc.trips.find(t => (t.name || '').trim().toLowerCase() === key && !Object.keys(doc.lists).some(x => x !== lid && doc.lists[x].of === L.of && doc.lists[x].trip === t.id));
+    if (!t) { t = { id: 't-' + lid, name: L.name || 'Reise', date: L.date || '' }; if (L.ord != null) t.ord = L.ord; doc.trips.push(t); }
+    else if (!t.date && L.date) t.date = L.date;
+    L.trip = t.id;
+  });
   return doc;
 }
 const listGroup = (doc, id) => doc.groups.find(g => g.lists.includes(id));
@@ -212,9 +222,19 @@ function applyOp(doc, op) {
       doc.lists[op.l].tpl = true;
       doc.seeded[op.key] = true; return;
     }
-    case 'addTrip': { // neue Reise: Packliste als Kopie der Vorlage, alle Punkte abgewählt
+    case 'newTrip': { doc.trips = doc.trips || []; if (!doc.trips.some(t => t.id === op.trip.id)) doc.trips.push({ id: op.trip.id, name: op.trip.name, date: op.trip.date || '', ord: 2e9 + doc.trips.length }); return; } // neue Reise ohne Datum: unten
+    case 'renameTrip': { const t = (doc.trips || []).find(x => x.id === op.trip); if (!t) return; t.name = op.name; Object.values(doc.lists).forEach(L => { if (L.trip === op.trip) L.name = op.name; }); return; }
+    case 'tripDate': { const t = (doc.trips || []).find(x => x.id === op.trip); if (t) t.date = op.date; return; }
+    case 'tripsOrder': op.ids.forEach((x, n) => { const t = (doc.trips || []).find(y => y.id === x); if (t) t.ord = n; }); return;
+    case 'delTrip': {
+      doc.trips = (doc.trips || []).filter(t => t.id !== op.trip);
+      Object.keys(doc.lists).forEach(x => { if (doc.lists[x].trip === op.trip) { doc.groups.forEach(g => { g.lists = g.lists.filter(y => y !== x); }); delete doc.lists[x]; } }); return;
+    }
+    case 'addTrip': { // Liste einer Reise: Kopie der Vorlage, alle Punkte abgewählt
       const T = doc.lists[op.tpl]; if (!T || doc.lists[op.id]) return;
-      doc.lists[op.id] = { name: op.name, icon: T.icon || 'bag', color: T.color || op.color, done: T.done || 'Alles gepackt!', of: op.tpl, date: op.date || '', lastDone: null,
+      const tr = (doc.trips || []).find(x => x.id === op.trip);
+      if (tr && Object.values(doc.lists).some(L => L.of === op.tpl && L.trip === op.trip)) return; // je Reise und Vorlage nur eine Liste
+      doc.lists[op.id] = { name: tr ? tr.name : op.name, trip: op.trip, icon: T.icon || 'bag', color: T.color || op.color, done: T.done || 'Alles gepackt!', of: op.tpl, date: op.date || '', lastDone: null,
         sections: T.sections.map((x, si) => ({ id: `${op.id}-s${si}`, title: x.title,
           items: x.items.map((it, n) => { const c = { ...JSON.parse(JSON.stringify(it)), id: `${op.id}-${si}-${n}`, sel: false }; delete c.dueDone; return c; }) })) };
       if (!doc.lists[op.id].sections.length) doc.lists[op.id].sections.push({ id: `${op.id}-s0`, title: '', items: [] });
@@ -487,30 +507,31 @@ const isTpl = id => !!(view.lists[id] && view.lists[id].tpl);
 const tripOf = id => { const L = view.lists[id]; return L && L.of && view.lists[L.of] ? L.of : null; };
 const packs = id => /pack/i.test((view.lists[tripOf(id) || id] || {}).name || ''); // Packliste: „gepackt“; sonst (z. B. WoMo-Check): „erledigt“
 const doneWord = id => packs(id) ? 'gepackt' : 'erledigt';
-// Reihenfolge: Reisen mit Datum nach Datum, danach Reisen ohne Datum in der selbst festgelegten Reihenfolge („ord“)
-const tripsOf = tpl => Object.keys(view.lists).filter(x => view.lists[x].of === tpl)
-  .sort((a, b) => { const A = view.lists[a], B = view.lists[b], da = A.date || '9999', db = B.date || '9999';
-    if (da !== db) return da < db ? -1 : 1;
-    const oa = A.ord ?? 1e9, ob = B.ord ?? 1e9; return oa !== ob ? oa - ob : (a < b ? -1 : 1); });
+// Gemeinsame Reisen (für WoMo-Check und Packliste): mit Datum nach Datum, danach ohne Datum in der selbst festgelegten Reihenfolge („ord“)
+const tripsAll = () => (view.trips || []).slice().sort((A, B) => { const da = A.date || '9999', db = B.date || '9999';
+  if (da !== db) return da < db ? -1 : 1;
+  const oa = A.ord ?? 1e9, ob = B.ord ?? 1e9; return oa !== ob ? oa - ob : (A.id < B.id ? -1 : 1); });
+const tripById = tid => (view.trips || []).find(t => t.id === tid);
+const listFor = (tpl, tid) => Object.keys(view.lists).find(x => view.lists[x].of === tpl && view.lists[x].trip === tid) || null;
 const pad2 = n => String(n).padStart(2, '0');
 const todayIso = () => { const d = new Date(); return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`; };
 const dayText = iso => { const [y, mo, d] = iso.split('-').map(Number); return `${d}. ${MONTHS[mo - 1]} ${y}`; };
-function tripStat(id) {
-  const L = view.lists[id], st = runState(id);
-  const when = L.date ? dayText(L.date) + ' · ' : '';
+// nächste Reise: früheste mit Datum ab heute, sonst die oberste ohne Datum, sonst die zuletzt gefahrene
+function nextTrip() { const ts = tripsAll(), today = todayIso(); return ts.find(t => t.date && t.date >= today) || ts.find(t => !t.date) || ts[ts.length - 1] || null; }
+function tripStat(tpl, t) {
+  const lid = listFor(tpl, t.id), when = t.date ? dayText(t.date) + ' · ' : '';
+  if (!lid) return when + 'noch nichts ausgewählt';
+  const st = runState(lid);
   if (!st.total) return when + 'noch nichts ausgewählt';
-  if (st.doneCount && !st.rest.length) return when + `alles ${doneWord(id)} (${st.total})`;
-  if (st.doneCount) return when + `${st.doneCount} von ${st.total} ${doneWord(id)}`;
+  if (st.doneCount && !st.rest.length) return when + `alles ${doneWord(tpl)} (${st.total})`;
+  if (st.doneCount) return when + `${st.doneCount} von ${st.total} ${doneWord(tpl)}`;
   return when + `${st.total} Punkt${st.total === 1 ? '' : 'e'} gewählt`;
 }
 function tplHomeStat(tpl) { // Startseite: nur die nächste Reise mit Name und Datum (bei laufendem Check mit Stand)
-  const ids = tripsOf(tpl);
-  if (!ids.length) return 'Noch keine Reise angelegt';
-  const today = todayIso();
-  // früheste Reise mit Datum ab heute, sonst die oberste Reise ohne Datum, sonst die zuletzt gefahrene
-  const next = ids.find(x => view.lists[x].date && view.lists[x].date >= today) || ids.find(x => !view.lists[x].date) || ids[ids.length - 1], L = view.lists[next], st = runState(next);
-  const prog = st.doneCount && st.rest.length ? ` · ${st.doneCount} von ${st.total} ${doneWord(tpl)}` : '';
-  return `Nächste Reise: ${L.name}${L.date ? ' · ' + dayText(L.date) : ''}${prog}`;
+  const t = nextTrip(); if (!t) return 'Noch keine Reise angelegt';
+  const lid = listFor(tpl, t.id), st = lid ? runState(lid) : null;
+  const prog = st && st.doneCount && st.rest.length ? ` · ${st.doneCount} von ${st.total} ${doneWord(tpl)}` : '';
+  return `Nächste Reise: ${t.name}${t.date ? ' · ' + dayText(t.date) : ''}${prog}`;
 }
 function chip(r, extraCls = '') { return r ? `<span class="chip ${r} ${extraCls}">${PEOPLE[r]}</span>` : ''; }
 const refreshBtn = (light) => `<button class="iconbtn" data-act="refresh" aria-label="Aktualisieren">${I.refresh}</button>`;
@@ -816,18 +837,18 @@ function reserveHtml(id) {
 
 /* Packliste mit Vorlage: Reisen, je Reise eine eigene Packliste */
 function vTrips(tpl) {
-  const m = meta(tpl), ids = tripsOf(tpl), n = allItems(view.lists[tpl]).length, undated = ids.filter(x => !view.lists[x].date);
+  const m = meta(tpl), ts = tripsAll(), n = allItems(view.lists[tpl]).length, undated = ts.filter(t => !t.date);
   const rows = tripsEdit
-    ? `<ul class="items">${ids.map(id => { const L = view.lists[id]; return `<li data-i="${id}"><div class="erow">
-        <button class="minus" data-act="delList" data-l="${id}" aria-label="Reise „${esc(L.name)}“ löschen"><span></span></button>
-        <div class="etext"><textarea rows="1" data-act="listName" data-l="${id}" aria-label="Reise umbenennen" enterkeyhint="done">${esc(L.name)}</textarea>
-          <label class="ldate"><span>Abreise</span><input type="date" data-act="tripDate" data-l="${id}" value="${esc(L.date || '')}"></label>
-          ${L.date ? `<button class="textbtn" data-act="clearTripDate" data-l="${id}" style="align-self:flex-start;padding:0 0 6px">Datum entfernen</button>` : ''}</div>
-        ${L.date || undated.length < 2 ? '' : `<span class="handle" data-drag="${id}" aria-label="„${esc(L.name)}“ verschieben">${I.handle}</span>`}
-      </div></li>`; }).join('')}</ul>`
-    : ids.map(id => `<a class="row" href="#/liste/${id}" data-act="openList" data-l="${id}">
-        ${listIcon(m.icon, m.color)}
-        <span class="listtext"><span class="listname">${esc(view.lists[id].name)}</span><span class="liststat">${esc(tripStat(id))}</span></span>${I.chev}</a>`).join('');
+    ? `<ul class="items">${ts.map(t => `<li data-i="${t.id}"><div class="erow">
+        <button class="minus" data-act="delTrip" data-t="${t.id}" aria-label="Reise „${esc(t.name)}“ löschen"><span></span></button>
+        <div class="etext"><textarea rows="1" data-act="tripName" data-t="${t.id}" aria-label="Reise umbenennen" enterkeyhint="done">${esc(t.name)}</textarea>
+          <label class="ldate"><span>Abreise</span><input type="date" data-act="tripDate" data-t="${t.id}" value="${esc(t.date || '')}"></label>
+          ${t.date ? `<button class="textbtn" data-act="clearTripDate" data-t="${t.id}" style="align-self:flex-start;padding:0 0 6px">Datum entfernen</button>` : ''}</div>
+        ${t.date || undated.length < 2 ? '' : `<span class="handle" data-drag="${t.id}" aria-label="„${esc(t.name)}“ verschieben">${I.handle}</span>`}
+      </div></li>`).join('')}</ul>`
+    : ts.map(t => { const lid = listFor(tpl, t.id), inner = `${listIcon(m.icon, m.color)}
+        <span class="listtext"><span class="listname">${esc(t.name)}</span><span class="liststat">${esc(tripStat(tpl, t))}</span></span>${I.chev}`;
+      return lid ? `<a class="row" href="#/liste/${lid}" data-act="openList" data-l="${lid}">${inner}</a>` : `<button class="row" data-act="openTrip" data-t="${t.id}">${inner}</button>`; }).join('');
   return `<div class="screen">
     <header class="top">
       ${topBar('#/', 'Listen', refreshBtn() + (tripsEdit ? `<button class="textbtn strong" data-act="tripsEdit">Fertig</button>` : `<button class="iconbtn" data-act="tripsEdit" aria-label="Reisen bearbeiten">${I.edit}</button>`))}
@@ -840,8 +861,8 @@ function vTrips(tpl) {
             <label class="sr" for="addtrip">Neue Reise</label>
             <input id="addtrip" placeholder="Neue Reise, z. B. Sommer 2027" enterkeyhint="done" autocomplete="off"></form>
         </div>
-        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Reisen ohne Datum stehen unten, ihre Reihenfolge legt ihr fest, indem ihr sie rechts an den Strichen zieht – die oberste gilt als nächste Reise, solange keine Reise mit Datum ansteht. Mit dem roten Knopf wird eine Reise samt ihrer Liste gelöscht – die Vorlage bleibt.'
-          : `Eine neue Reise bekommt eine eigene ${packs(tpl) ? 'Packliste' : 'Liste'} als Kopie der Vorlage, mit allen Punkten abgewählt. Danach wählt ihr aus, was ${packs(tpl) ? 'mitkommt' : 'diesmal geprüft wird'}.`}</p>
+        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Reisen ohne Datum stehen unten, ihre Reihenfolge legt ihr fest, indem ihr sie rechts an den Strichen zieht – die oberste gilt als nächste Reise, solange keine Reise mit Datum ansteht. Die Reisen gelten für WoMo-Check und Packliste gemeinsam. Mit dem roten Knopf wird eine Reise samt ihren Listen gelöscht – die Vorlagen bleiben.'
+          : `Die Reisen gelten für WoMo-Check und Packliste gemeinsam – einmal anlegen genügt. Jede Reise bekommt hier eine eigene ${packs(tpl) ? 'Packliste' : 'Liste'} als Kopie der Vorlage, mit allen Punkten abgewählt. Danach wählt ihr aus, was ${packs(tpl) ? 'mitkommt' : 'diesmal geprüft wird'}.`}</p>
       </section>
       <section class="group"><div class="grouphead"><span class="grouptitle">Vorlage</span></div>
         <div class="card"><a class="row" href="#/liste/${tpl}/bearbeiten">${listIcon('list', 'grau')}
@@ -1029,7 +1050,20 @@ document.addEventListener('click', e => {
       const st = runState(id); run.cursor = st.nextOpen(st.seq.indexOf(el.dataset.i), false); saveRuns(); render(); break;
     }
     case 'tripsEdit': tripsEdit = !tripsEdit; render(); break;
-    case 'clearTripDate': { const L = view.lists[el.dataset.l]; if (L && L.date) { commit({ t: 'setDate', l: el.dataset.l, date: '' }); toast(`Datum bei „${L.name}“ entfernt`); } break; }
+    case 'clearTripDate': { const t = tripById(el.dataset.t); if (t && t.date) { commit({ t: 'tripDate', trip: t.id, date: '' }); toast(`Datum bei „${t.name}“ entfernt`); } break; }
+    case 'openTrip': { // Reise hat hier noch keine Liste: jetzt aus der Vorlage anlegen
+      const t = tripById(el.dataset.t); if (!t || !isTpl(id)) break;
+      const nid = 'r-' + uid(); commit({ t: 'addTrip', tpl: id, id: nid, trip: t.id, color: meta(id).color });
+      const lid = listFor(id, t.id) || nid; location.hash = `#/liste/${lid}/auswahl`; toast(`Aus der Vorlage angelegt – jetzt auswählen, was ${packs(id) ? 'mitkommt' : 'geprüft wird'}`); break;
+    }
+    case 'delTrip': {
+      const t = tripById(el.dataset.t); if (!t) break;
+      if (confirm(`Reise „${t.name}“ löschen? Ihre Listen beim WoMo-Check und in der Packliste werden mit gelöscht.`)) {
+        Object.keys(view.lists).filter(x => view.lists[x].trip === t.id).forEach(x => { delete runs[x]; }); saveRuns();
+        commit({ t: 'delTrip', trip: t.id });
+      }
+      break;
+    }
     case 'reserveToggle': reserveOpen = !reserveOpen; render(); break;
     case 'unselItem': { const f = findItem(view.lists[id], el.dataset.i); if (f) { commit({ t: 'editItem', l: id, i: f.item.id, patch: { sel: false } }); toast(`„${f.item.text}“ herausgenommen – unten wieder hinzufügbar`); } break; }
     case 'selItem': { const f = findItem(view.lists[id], el.dataset.i); if (f) { commit({ t: 'editItem', l: id, i: f.item.id, patch: { sel: true } }); toast(`„${f.item.text}“ hinzugefügt`); } break; }
@@ -1149,6 +1183,9 @@ function commitText(inp) {
   } else if (inp.dataset.act === 'listName') {
     const L = view.lists[inp.dataset.l];
     if (L && v && v !== L.name) commit({ t: 'renameList', l: inp.dataset.l, name: v }); else if (L && !v) inp.value = L.name;
+  } else if (inp.dataset.act === 'tripName') {
+    const t = tripById(inp.dataset.t);
+    if (t && v && v !== t.name) commit({ t: 'renameTrip', trip: t.id, name: v }); else if (t && !v) inp.value = t.name;
   } else if (inp.dataset.act === 'groupTitle') {
     const g = view.groups.find(x => x.id === inp.dataset.g);
     if (g && v !== g.name) commit({ t: 'renameGroup', g: g.id, name: v });
@@ -1160,9 +1197,9 @@ function commitText(inp) {
     if (s && v !== s.title) commit({ t: 'renameSection', l: id, s: s.id, title: v });
   }
 }
-document.addEventListener('focusout', e => { if (e.target.matches('[data-act="itemText"],[data-act="itemNote"],[data-act="secTitle"],[data-act="listName"],[data-act="groupTitle"]')) commitText(e.target); });
+document.addEventListener('focusout', e => { if (e.target.matches('[data-act="tripName"],[data-act="itemText"],[data-act="itemNote"],[data-act="secTitle"],[data-act="listName"],[data-act="groupTitle"]')) commitText(e.target); });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && e.target.matches('[data-act="itemText"],[data-act="secTitle"],[data-act="listName"],[data-act="groupTitle"]')) { e.preventDefault(); e.target.blur(); }
+  if (e.key === 'Enter' && e.target.matches('[data-act="tripName"],[data-act="itemText"],[data-act="secTitle"],[data-act="listName"],[data-act="groupTitle"]')) { e.preventDefault(); e.target.blur(); }
 });
 document.addEventListener('submit', async e => {
   e.preventDefault();
@@ -1189,8 +1226,12 @@ document.addEventListener('submit', async e => {
   }
   if (f.dataset.act === 'addTrip') {
     const inp = f.querySelector('input'), name = inp.value.trim(), tpl = f.dataset.s; if (!name || !isTpl(tpl)) return;
-    const nid = 'r-' + uid(); inp.blur();
-    commit({ t: 'addTrip', tpl, id: nid, name, color: meta(tpl).color });
+    inp.blur();
+    const same = (view.trips || []).find(t => t.name.trim().toLowerCase() === name.toLowerCase());
+    const tid = same ? same.id : 't-' + uid(), old = same && listFor(tpl, tid);
+    if (old) { location.hash = `#/liste/${old}`; toast(`„${same.name}“ gibt es schon`); return; }
+    const nid = 'r-' + uid();
+    commitMany([...(same ? [] : [{ t: 'newTrip', trip: { id: tid, name } }]), { t: 'addTrip', tpl, id: nid, trip: tid, color: meta(tpl).color }]);
     location.hash = `#/liste/${nid}/auswahl`; toast(`Aus der Vorlage angelegt – jetzt auswählen, was ${packs(tpl) ? 'mitkommt' : 'geprüft wird'}`);
     return;
   }
@@ -1216,8 +1257,8 @@ document.addEventListener('change', async e => {
     return;
   }
   if (e.target.matches('input[data-act="tripDate"]')) {
-    const L = view.lists[e.target.dataset.l], v = e.target.value || '';
-    if (L && v !== (L.date || '')) commit({ t: 'setDate', l: e.target.dataset.l, date: v });
+    const t = tripById(e.target.dataset.t), v = e.target.value || '';
+    if (t && v !== (t.date || '')) commit({ t: 'tripDate', trip: t.id, date: v });
     return;
   }
   if (e.target.id !== 'importfile') return;
@@ -1271,8 +1312,8 @@ function endDrag() {
   const before = nxt ? nxt.dataset.i : null;
   if (route().v === 'trips') { // Reisen ohne Datum: neue Reihenfolge aus der Liste ablesen
     const tpl = route().id, order = [...ul.children].map(x => x === ph ? id : x.dataset.i === id ? null : x.dataset.i); // auch falls die Seite beim Ziehen neu gezeichnet wurde
-    const und = order.filter(x => x && view.lists[x] && !view.lists[x].date);
-    li.remove(); ph.remove(); commit({ t: 'tripOrder', l: tpl, ids: und }); return;
+    const und = order.filter(x => x && tripById(x) && !tripById(x).date);
+    li.remove(); ph.remove(); commit({ t: 'tripsOrder', ids: und }); return;
   }
   li.remove(); ph.remove();
   if (route().v === 'lists') commit({ t: 'moveList', l: id, g: sid, before });
@@ -1283,7 +1324,7 @@ document.addEventListener('pointercancel', endDrag);
 
 /* ---------- Start ---------- */
 /* Neue Version der Seite erkennen und laden (iPhone hält sonst die alte im Speicher) */
-const APP_VERSION = 57;
+const APP_VERSION = 58;
 async function checkUpdate() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });

@@ -3,7 +3,7 @@
 Checklisten für unseren Hymer ML-T 580 – fürs iPhone gemacht.
 
 - Sieben Listen: Packliste WoMo, Packliste unsere Sachen, Abfahrt, Ankunft Campingplatz, Ankunft zu Hause, Einwintern, Auswintern
-- **WoMo Check vor der Reise** und **Packliste unsere Sachen** sind Vorlagen: je Reise gibt es eine eigene Packliste als Kopie davon (alle Punkte abgewählt, dann auswählen, was mitkommt). Fehlende Punkte holt man beim Bearbeiten über „Aus der Vorlage hinzufügen“.
+- Die Reisen sind gemeinsam für WoMo-Check und Packliste (einmal anlegen, Name, Datum und Reihenfolge gelten für beide). **WoMo Check vor der Reise** und **Packliste unsere Sachen** sind Vorlagen: je Reise gibt es eine eigene Packliste als Kopie davon (alle Punkte abgewählt, dann auswählen, was mitkommt). Fehlende Punkte holt man beim Bearbeiten über „Aus der Vorlage hinzufügen“.
 - Ablauf je Liste: **Bearbeiten** → **Auswählen**, was heute geprüft wird → **Prüfen** (einer liest vor, Punkt für Punkt)
 - Jeder Punkt kann eine Zuständigkeit haben (Jörg, Anne, Beide)
 - Die Listen liegen in der gemeinsamen Dropbox unter `Apps/Wohnmobil-Checkliste/listen.json` und werden zwischen den iPhones abgeglichen
