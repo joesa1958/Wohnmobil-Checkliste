@@ -159,6 +159,14 @@ const firstEmo = v => { const seg = typeof Intl !== 'undefined' && Intl.Segmente
 const itemIcon = (ic, cls = '') => ic && ico(ic) ? `<span class="itemicon ${cls}" aria-hidden="true">${ico(ic)}</span>` : '';
 const DEFAULT_COLOR = { womo: 'petrol', sachen: 'rotbraun', abfahrt: 'petrol', camping: 'gruen', zuhause: 'gruen', einwintern: 'blau', auswintern: 'gelb' };
 const meta = id => { const L = view.lists[id]; return L ? { id, name: L.name || 'Liste', done: L.done || 'Alles erledigt!', icon: (I[L.icon] && ICONS.includes(L.icon)) || isEmo(L.icon) ? L.icon : 'list', color: FARBEN[L.color] ? L.color : (DEFAULT_COLOR[id] || 'grau') } : null; };
+// Bordbuch: Unterlagen (Anleitungen, Daten) – Gruppen mit festen IDs, damit alle Geräte gleich anlegen
+const BOOK_GROUPS = [
+  { id: 'b-technik', name: 'Technik', icon: 'wrench', color: 'blau' },
+  { id: 'b-zubehoer', name: 'Zubehör', icon: 'box', color: 'rotbraun' },
+  { id: 'b-masse', name: 'Maße', icon: 'gauge', color: 'gruen' },
+  { id: 'b-daten', name: 'Daten', icon: 'doc', color: 'grau' }
+];
+const BOOK_DIR = '/bordbuch/';
 const slugId = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-');
 function emptyDoc() { return ensureLists({ v: 1, lists: {} }); }
 function newList(id, name, icon, done) { return { name, icon, done: done || 'Alles erledigt!', sections: [{ id: 's-' + id, title: '', items: [] }], lastDone: null }; }
@@ -182,6 +190,9 @@ function ensureLists(doc) {
     else if (!t.date && L.date) t.date = L.date;
     L.trip = t.id;
   });
+  if (!doc.book || typeof doc.book !== 'object') doc.book = {};
+  if (!Array.isArray(doc.book.groups) || !doc.book.groups.length) doc.book.groups = BOOK_GROUPS.map(g => ({ ...g }));
+  if (!Array.isArray(doc.book.entries)) doc.book.entries = [];
   return doc;
 }
 const listGroup = (doc, id) => doc.groups.find(g => g.lists.includes(id));
@@ -195,7 +206,18 @@ function findItem(list, iid) {
 }
 function applyOp(doc, op) {
   const grp = id => doc.groups.find(g => g.id === id);
+  const bk = id => doc.book.entries.find(x => x.id === id);
   switch (op.t) {
+    case 'bookAdd': if (op.e && !bk(op.e.id)) doc.book.entries.push(JSON.parse(JSON.stringify(op.e))); return;
+    case 'bookEdit': { const x = bk(op.id); if (x) Object.assign(x, op.patch); return; }
+    case 'bookDel': doc.book.entries = doc.book.entries.filter(x => x.id !== op.id); return;
+    case 'bookFileAdd': { const x = bk(op.id); if (!x) return; x.files = x.files || []; if (!x.files.some(f => f.path === op.file.path)) x.files.push(op.file); return; }
+    case 'bookFileDel': { const x = bk(op.id); if (x) x.files = (x.files || []).filter(f => f.path !== op.path); return; }
+    case 'bookMove': { // innerhalb der Gruppe eins nach oben/unten
+      const E = doc.book.entries, x = bk(op.id); if (!x) return;
+      const same = E.filter(y => y.g === x.g), k = same.indexOf(x), o = same[k + op.dir]; if (!o) return;
+      const a = E.indexOf(x), b = E.indexOf(o); E[a] = o; E[b] = x; return;
+    }
     case 'copyItem': { // Punkt in eine andere Liste kopieren (gleichnamiger Abschnitt, sonst der letzte)
       const from = doc.lists[op.l], to = doc.lists[op.to]; if (!from || !to || findItem(to, op.id)) return;
       const f = findItem(from, op.i); if (!f) return;
@@ -445,6 +467,17 @@ async function dbxUpload(doc, rev) {
   const j = await r.json(); return { rev: j.rev };
 }
 
+const dbxArg = o => JSON.stringify(o).replace(/[\u007f-\uffff]/g, c => '\\u' + ('000' + c.charCodeAt(0).toString(16)).slice(-4));
+async function dbxPutFile(path, blob) {
+  const r = await fetch('https://content.dropboxapi.com/2/files/upload', { method: 'POST',
+    headers: { Authorization: 'Bearer ' + await accessToken(), 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': dbxArg({ path, mode: 'add', autorename: true, mute: true }) }, body: blob });
+  if (!r.ok) throw new Error('Hochladen fehlgeschlagen (' + r.status + ')'); return r.json();
+}
+async function dbxApi(ep, body) {
+  const r = await fetch('https://api.dropboxapi.com/2/' + ep, { method: 'POST', headers: { Authorization: 'Bearer ' + await accessToken(), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) throw new Error('Dropbox (' + r.status + ')'); return r.json();
+}
+
 let syncTimer = null, syncing = null, syncAgain = false;
 function scheduleSync() { if (!connected()) return; clearTimeout(syncTimer); syncTimer = setTimeout(() => sync(), 900); }
 async function sync(manual) {
@@ -586,13 +619,107 @@ function vHome() {
     const hasTpl = gr.lists.some(x => view.lists[x] && view.lists[x].tpl);
     return `<section class="group"><div class="grouphead"><span class="grouptitle">${esc(g)}</span></div>${hasTpl ? `<div class="nexttrip">${esc(nextTripLine())}</div>` : ''}<div class="card">${rows || '<div class="empty">Keine Listen in dieser Gruppe</div>'}</div></section>`;
   }).join('');
+  const book = view.book.groups.map(g => {
+    const n = view.book.entries.filter(x => x.g === g.id).length;
+    return `<a class="row" href="#/bordbuch/${g.id}">${listIcon(I[g.icon] ? g.icon : 'doc', FARBEN[g.color] ? g.color : 'grau')}
+      <span class="listtext"><span class="listname">${esc(g.name)}</span><span class="liststat">${n ? `${n} Unterlage${n === 1 ? '' : 'n'}` : 'noch leer'}</span></span>${I.chev}</a>`;
+  }).join('');
+  const bookSec = `<section class="group"><div class="grouphead"><span class="grouptitle">Bordbuch</span></div><div class="card">${book}</div></section>`;
   return `<div class="screen">
     <header class="hero"><img src="hero.jpg" alt="Unser Hymer ML-T 580"><div class="inner">
       <div class="bar"><span class="name">Hymer ML-T 580</span><div class="icons">${refreshBtn()}<a class="iconbtn" href="#/listen" aria-label="Listen bearbeiten">${I.edit}</a></div></div>
       <h1>Checklisten</h1></div></header>
-    <main class="content">${groups}</main>
+    <main class="content">${groups}${bookSec}</main>
     <a class="foot" href="#/einstellungen" data-status></a>
   </div>`;
+}
+
+/* Bordbuch: Unterlagen je Gruppe, Suche über alle Gruppen */
+let bookEdit = false, bookQ = '', bookBusy = 0;
+const isImg = n => /\.(jpe?g|png|heic|heif|gif|webp)$/i.test(n || '');
+function bookEntryHtml(x, gname) {
+  const files = x.files || [];
+  const q = [x.title, x.note, gname, ...files.map(f => f.name)].join(' ').toLowerCase();
+  if (!bookEdit) return `<div class="bentry" data-g="${x.g}" data-q="${esc(q)}">
+      <div class="btitle">${esc(x.title || 'Ohne Titel')}<span class="bgname">${esc(gname)}</span></div>
+      ${x.note ? `<div class="bnote">${esc(x.note)}</div>` : ''}
+      ${files.map(f => `<button class="bfile" data-act="bookOpen" data-path="${esc(f.path)}">${isImg(f.name) ? (I.window || I.doc) : I.doc}<span>${esc(f.name)}</span><b>Öffnen</b></button>`).join('')}
+    </div>`;
+  const E = view.book.entries.filter(y => y.g === x.g), k = E.indexOf(x);
+  return `<div class="bentry edit" data-g="${x.g}" data-q="${esc(q)}">
+      <input class="btitlein" data-act="bookTitle" data-e="${x.id}" value="${esc(x.title || '')}" placeholder="Titel, z. B. Heizung – Anleitung" enterkeyhint="done" autocomplete="off">
+      <textarea rows="2" data-act="bookNote" data-e="${x.id}" placeholder="Notiz (z. B. Maße, Nummern, Hinweise)">${esc(x.note || '')}</textarea>
+      ${files.map(f => `<div class="bfilerow">${I.doc}<span>${esc(f.name)}</span><button class="smallbtn" data-act="bookFileDel" data-e="${x.id}" data-path="${esc(f.path)}">Entfernen</button></div>`).join('')}
+      <label class="tlink filebtn"><input type="file" multiple accept="application/pdf,.pdf,image/*" data-bookfile="${x.id}">+ Datei anhängen</label>
+      <div class="bactions">
+        <select data-act="bookGroup" data-e="${x.id}" aria-label="Gruppe">${view.book.groups.map(g => `<option value="${g.id}" ${g.id === x.g ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
+        <button class="iconbtn small" data-act="bookUp" data-e="${x.id}" aria-label="Nach oben" ${k > 0 ? '' : 'disabled'}>${I.up}</button>
+        <button class="iconbtn small" data-act="bookDown" data-e="${x.id}" aria-label="Nach unten" ${k < E.length - 1 ? '' : 'disabled'}>${I.down}</button>
+        <button class="smallbtn" data-act="bookDel" data-e="${x.id}">Löschen</button>
+      </div>
+    </div>`;
+}
+function vBook(gid) {
+  const B = view.book, G = B.groups.find(g => g.id === gid) || B.groups[0];
+  const tabs = B.groups.map(g => `<a class="bchip ${g.id === G.id ? 'on' : ''}" href="#/bordbuch/${g.id}">${esc(g.name)}</a>`).join('');
+  const secs = B.groups.map(g => {
+    const es = B.entries.filter(x => x.g === g.id);
+    return `<section class="group bgroup" data-g="${g.id}" ${g.id === G.id ? '' : 'hidden'}>
+      <div class="grouphead bsearchonly"><span class="grouptitle">${esc(g.name)}</span></div>
+      <div class="card">${es.map(x => bookEntryHtml(x, g.name)).join('') || `<div class="empty bnone">Noch keine Unterlagen</div>`}</div>
+    </section>`;
+  }).join('');
+  return `<div class="screen">
+    <header class="top">${topBar('#/', 'Checklisten', refreshBtn() + (bookEdit ? `<button class="textbtn strong" data-act="bookEditToggle">Fertig</button>` : `<button class="iconbtn" data-act="bookEditToggle" aria-label="Bordbuch bearbeiten">${I.edit}</button>`))}
+      <h1>Bordbuch</h1>
+      <div class="bchips">${tabs}</div>
+      <input id="booksearch" class="bsearch" type="search" value="${esc(bookQ)}" placeholder="Im ganzen Bordbuch suchen" autocomplete="off" enterkeyhint="search">
+    </header>
+    <main class="content" data-bookg="${G.id}">${secs}
+      <div class="bnohit hint" hidden>Nichts gefunden.</div>
+      <div class="badd">
+        <label class="dashed filebtn">${bookBusy ? 'Wird hochgeladen …' : `PDF oder Foto zu „${esc(G.name)}“ hinzufügen`}<input type="file" multiple accept="application/pdf,.pdf,image/*" data-bookadd="${G.id}"></label>
+        <button class="dashed" data-act="bookNew" data-g="${G.id}">Eintrag ohne Datei (nur Notiz)</button>
+      </div>
+      ${bookEdit ? '<p class="hint">Titel und Notiz direkt antippen und ändern. Mit der Auswahl wandert ein Eintrag in eine andere Gruppe. „Entfernen“ nimmt nur die Verknüpfung weg, die Datei bleibt in der Dropbox.</p>' : ''}
+    </main>
+    <a class="foot" href="#/einstellungen" data-status></a>
+  </div>`;
+}
+function bookFilter() {
+  const main = document.querySelector('[data-bookg]'); if (!main) return;
+  const q = bookQ.trim().toLowerCase(), cur = main.dataset.bookg, words = q.split(/\s+/).filter(Boolean);
+  let hits = 0;
+  main.querySelectorAll('.bgroup').forEach(sec => {
+    let n = 0;
+    sec.querySelectorAll('.bentry').forEach(el => { const ok = words.every(w => el.dataset.q.includes(w)); el.hidden = !!q && !ok; if (ok) n++; });
+    const none = sec.querySelector('.bnone'); if (none) none.hidden = !!q;
+    sec.hidden = q ? !n : sec.dataset.g !== cur; hits += n;
+  });
+  main.classList.toggle('searching', !!q);
+  const nh = main.querySelector('.bnohit'); if (nh) nh.hidden = !q || hits > 0;
+  const add = main.querySelector('.badd'); if (add) add.hidden = !!q;
+}
+async function bookOpen(path) {
+  const w = window.open('', '_blank'); // sofort öffnen, sonst blockiert das iPhone das Fenster
+  try { const j = await dbxApi('files/get_temporary_link', { path }); if (w) w.location.href = j.link; else location.href = j.link; }
+  catch (e) { if (w) w.close(); toast('Unterlage nicht erreichbar – besteht eine Verbindung?'); }
+}
+async function bookUpload(files, gid, eid) {
+  if (!connected()) { toast('Noch nicht mit Dropbox verbunden'); return; }
+  bookBusy++; render(); let n = 0;
+  for (const f of files) {
+    try {
+      const safe = (f.name || 'Datei').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Datei';
+      const j = await dbxPutFile(BOOK_DIR + safe, f);
+      const file = { path: j.path_display || j.path_lower, name: j.name || safe };
+      if (eid) commit({ t: 'bookFileAdd', id: eid, file });
+      else commit({ t: 'bookAdd', e: { id: 'e-' + uid(), g: gid, title: safe.replace(/\.[^.]+$/, ''), note: '', files: [file] } });
+      n++;
+    } catch (err) { toast(`„${f.name}“: ${err.message}`); }
+  }
+  bookBusy--; render();
+  if (n) toast(`${n} Datei${n === 1 ? '' : 'en'} hochgeladen`);
 }
 
 const listIcon = (icon, color = 'grau') => `<span class="listicon" style="background:${FARBEN[color][1]};color:#FFFFFF">${ico(icon)}</span>`;
@@ -969,11 +1096,13 @@ function route() {
   if (h[0] === 'liste' && meta(h[1]) && isTpl(h[1]) && h[2] !== 'bearbeiten') return { v: 'trips', id: h[1] };
   if (h[0] === 'liste' && meta(h[1])) return { v: h[2] === 'auswahl' ? 'select' : h[2] === 'bearbeiten' ? 'edit' : 'run', id: h[1] };
   if (h[0] === 'einstellungen') return { v: 'settings' };
+  if (h[0] === 'bordbuch') return { v: 'book', g: h[1] || '' };
   return { v: 'home' };
 }
 let lastRouteKey = '';
 function autosize(root = document) { root.querySelectorAll('textarea[data-act]').forEach(t => { t.style.height = 'auto'; t.style.height = t.scrollHeight + 'px'; }); }
 document.addEventListener('input', e => {
+  if (e.target.id === 'booksearch') { bookQ = e.target.value; bookFilter(); return; }
   if (e.target.matches('input[data-emo]')) {
     const v = firstEmo(e.target.value); if (!v) return;
     const r = route();
@@ -993,13 +1122,14 @@ function applyTheme(r) {
   const tc = document.querySelector('meta[name="theme-color"]'); if (tc) tc.content = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim() || '#F6F4EF';
 }
 function render() {
-  const r = route(); const key = r.v + (r.id || '');
+  const r = route(); const key = r.v + (r.id || '') + (r.g || '');
   const sy = key === lastRouteKey ? window.scrollY : 0;
-  const html = !connected() ? vLogin() : r.v === 'select' ? vSelect(r.id) : r.v === 'run' ? vRun(r.id) : r.v === 'edit' ? vEdit(r.id) : r.v === 'settings' ? vSettings() : r.v === 'lists' ? vLists() : r.v === 'trips' ? vTrips(r.id) : vHome();
+  const html = !connected() ? vLogin() : r.v === 'select' ? vSelect(r.id) : r.v === 'run' ? vRun(r.id) : r.v === 'edit' ? vEdit(r.id) : r.v === 'settings' ? vSettings() : r.v === 'lists' ? vLists() : r.v === 'trips' ? vTrips(r.id) : r.v === 'book' ? vBook(r.g) : vHome();
   applyTheme(r);
   $('#app').innerHTML = html;
   renderStatus();
   autosize();
+  bookFilter();
   window.scrollTo(0, sy);
   lastRouteKey = key;
 }
@@ -1011,6 +1141,17 @@ document.addEventListener('click', e => {
   if (el.tagName === 'INPUT' || el.tagName === 'FORM') return;
   switch (act) {
     case 'refresh': e.preventDefault(); sync(true); checkUpdate(); break;
+    case 'bookEditToggle': bookEdit = !bookEdit; render(); break;
+    case 'bookOpen': bookOpen(el.dataset.path); break;
+    case 'bookUp': case 'bookDown': commit({ t: 'bookMove', id: el.dataset.e, dir: act === 'bookUp' ? -1 : 1 }); break;
+    case 'bookFileDel': commit({ t: 'bookFileDel', id: el.dataset.e, path: el.dataset.path }); break;
+    case 'bookDel': { const x = view.book.entries.find(y => y.id === el.dataset.e); if (x && confirm(`„${x.title || 'Eintrag'}“ aus dem Bordbuch löschen? Angehängte Dateien bleiben in der Dropbox.`)) commit({ t: 'bookDel', id: x.id }); break; }
+    case 'bookNew': {
+      const nid = 'e-' + uid(); bookEdit = true; bookQ = '';
+      commit({ t: 'bookAdd', e: { id: nid, g: el.dataset.g, title: '', note: '', files: [] } });
+      const inp = document.querySelector(`input[data-act="bookTitle"][data-e="${nid}"]`); if (inp) { inp.scrollIntoView({ block: 'center' }); inp.focus(); }
+      break;
+    }
     case 'toggleSel': {
       const f = findItem(view.lists[id], el.dataset.i); if (f) commit({ t: 'editItem', l: id, i: f.item.id, patch: { sel: !isSel(f.item) } });
       break;
@@ -1192,14 +1333,17 @@ function commitText(inp) {
   } else if (inp.dataset.act === 'itemNote') {
     const f = findItem(view.lists[id], inp.dataset.i); const nv = inp.value.trim();
     if (f && nv !== (f.item.note || '')) commit({ t: 'editItem', l: id, i: f.item.id, patch: { note: nv } });
+  } else if (inp.dataset.act === 'bookTitle' || inp.dataset.act === 'bookNote') {
+    const x = view.book.entries.find(y => y.id === inp.dataset.e), k = inp.dataset.act === 'bookTitle' ? 'title' : 'note';
+    if (x && v !== (x[k] || '')) commit({ t: 'bookEdit', id: x.id, patch: { [k]: v } });
   } else if (inp.dataset.act === 'secTitle') {
     const s = view.lists[id].sections.find(x => x.id === inp.dataset.s);
     if (s && v !== s.title) commit({ t: 'renameSection', l: id, s: s.id, title: v });
   }
 }
-document.addEventListener('focusout', e => { if (e.target.matches('[data-act="tripName"],[data-act="itemText"],[data-act="itemNote"],[data-act="secTitle"],[data-act="listName"],[data-act="groupTitle"]')) commitText(e.target); });
+document.addEventListener('focusout', e => { if (e.target.matches('[data-act="tripName"],[data-act="itemText"],[data-act="itemNote"],[data-act="secTitle"],[data-act="listName"],[data-act="groupTitle"],[data-act="bookTitle"],[data-act="bookNote"]')) commitText(e.target); });
 document.addEventListener('keydown', e => {
-  if (e.key === 'Enter' && e.target.matches('[data-act="tripName"],[data-act="itemText"],[data-act="secTitle"],[data-act="listName"],[data-act="groupTitle"]')) { e.preventDefault(); e.target.blur(); }
+  if (e.key === 'Enter' && e.target.matches('[data-act="bookTitle"],[data-act="tripName"],[data-act="itemText"],[data-act="secTitle"],[data-act="listName"],[data-act="groupTitle"]')) { e.preventDefault(); e.target.blur(); }
 });
 document.addEventListener('submit', async e => {
   e.preventDefault();
@@ -1251,6 +1395,11 @@ document.addEventListener('submit', async e => {
   }
 });
 document.addEventListener('change', async e => {
+  if (e.target.matches('input[data-bookadd],input[data-bookfile]')) {
+    const fs = [...(e.target.files || [])], g = e.target.dataset.bookadd, eid = e.target.dataset.bookfile; e.target.value = '';
+    if (fs.length) bookUpload(fs, g, eid); return;
+  }
+  if (e.target.matches('select[data-act="bookGroup"]')) { commit({ t: 'bookEdit', id: e.target.dataset.e, patch: { g: e.target.value } }); return; }
   if (e.target.matches('input[data-due]')) {
     const r = route(), f = findItem(view.lists[r.id], e.target.dataset.due), v = e.target.value || '';
     if (f && v !== (f.item.due || '')) commit({ t: 'editItem', l: r.id, i: f.item.id, patch: { due: v } });
@@ -1324,7 +1473,7 @@ document.addEventListener('pointercancel', endDrag);
 
 /* ---------- Start ---------- */
 /* Neue Version der Seite erkennen und laden (iPhone hält sonst die alte im Speicher) */
-const APP_VERSION = 59;
+const APP_VERSION = 60;
 async function checkUpdate() {
   try {
     const r = await fetch('version.json?t=' + Date.now(), { cache: 'no-store' });
