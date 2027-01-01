@@ -540,7 +540,7 @@ const isTpl = id => !!(view.lists[id] && view.lists[id].tpl);
 const tripOf = id => { const L = view.lists[id]; return L && L.of && view.lists[L.of] ? L.of : null; };
 const packs = id => /pack/i.test((view.lists[tripOf(id) || id] || {}).name || ''); // Packliste: „gepackt“; sonst (z. B. WoMo-Check): „erledigt“
 const doneWord = id => packs(id) ? 'gepackt' : 'erledigt';
-// Gemeinsame Reisen (für WoMo-Check und Packliste): mit Datum nach Datum, danach ohne Datum in der selbst festgelegten Reihenfolge („ord“)
+// Gemeinsame Reisen (für GutWoMoCheck und Packliste): mit Datum nach Datum, danach ohne Datum in der selbst festgelegten Reihenfolge („ord“)
 const tripsAll = () => (view.trips || []).slice().sort((A, B) => { const da = A.date || '9999', db = B.date || '9999';
   if (da !== db) return da < db ? -1 : 1;
   const oa = A.ord ?? 1e9, ob = B.ord ?? 1e9; return oa !== ob ? oa - ob : (A.id < B.id ? -1 : 1); });
@@ -988,8 +988,8 @@ function vTrips(tpl) {
             <label class="sr" for="addtrip">Neue Reise</label>
             <input id="addtrip" placeholder="Neue Reise, z. B. Sommer 2027" enterkeyhint="done" autocomplete="off"></form>
         </div>
-        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Reisen ohne Datum stehen unten, ihre Reihenfolge legt ihr fest, indem ihr sie rechts an den Strichen zieht – die oberste gilt als nächste Reise, solange keine Reise mit Datum ansteht. Die Reisen gelten für WoMo-Check und Packliste gemeinsam. Mit dem roten Knopf wird eine Reise samt ihren Listen gelöscht – die Vorlagen bleiben.'
-          : `Die Reisen gelten für WoMo-Check und Packliste gemeinsam – einmal anlegen genügt. Jede Reise bekommt hier eine eigene ${packs(tpl) ? 'Packliste' : 'Liste'} als Kopie der Vorlage, mit allen Punkten abgewählt. Danach wählt ihr aus, was ${packs(tpl) ? 'mitkommt' : 'diesmal geprüft wird'}.`}</p>
+        <p class="hint">${tripsEdit ? 'Namen antippen zum Ändern, Datum der Abreise eintragen. Reisen ohne Datum stehen unten, ihre Reihenfolge legt ihr fest, indem ihr sie rechts an den Strichen zieht – die oberste gilt als nächste Reise, solange keine Reise mit Datum ansteht. Die Reisen gelten für GutWoMoCheck und Packliste gemeinsam. Mit dem roten Knopf wird eine Reise samt ihren Listen gelöscht – die Vorlagen bleiben.'
+          : `Die Reisen gelten für GutWoMoCheck und Packliste gemeinsam – einmal anlegen genügt. Jede Reise bekommt hier eine eigene ${packs(tpl) ? 'Packliste' : 'Liste'} als Kopie der Vorlage, mit allen Punkten abgewählt. Danach wählt ihr aus, was ${packs(tpl) ? 'mitkommt' : 'diesmal geprüft wird'}.`}</p>
       </section>
       <section class="group"><div class="grouphead"><span class="grouptitle">Vorlage</span></div>
         <div class="card"><a class="row" href="#/liste/${tpl}/bearbeiten">${listIcon('list', 'grau')}
@@ -1048,8 +1048,8 @@ function vLists() {
 function vLogin() {
   const code = isStandalone() || (lsGet('verifier', null) && !lsGet('withRedirect', false));
   return `<div class="screen"><div class="run" style="justify-content:center;text-align:center;align-items:center;gap:16px">
-    <img src="apple-touch-icon.png" alt="" style="width:96px;height:96px;border-radius:22px">
-    <h2 style="margin:0;font-size:26px">Wohnmobil-Checkliste</h2>
+    <img src="apple-touch-icon.png?v=gut20270101" alt="" style="width:96px;height:96px;border-radius:22px">
+    <h2 style="margin:0;font-size:26px">GutWoMoCheck</h2>
     <p class="sub" style="max-width:320px">Die Listen liegen in eurer Dropbox. Ohne Verbindung wird nichts angezeigt.</p>
     <a class="primary" data-act="login" href="${esc(loginHref(!isStandalone()))}" ${isStandalone() ? 'target="_blank" rel="noopener"' : ''} style="max-width:340px;display:flex;align-items:center;justify-content:center;text-decoration:none">Verbindung zur Dropbox herstellen</a>
     ${code ? `<form class="field" data-act="code" style="width:100%;max-width:340px;border:0;padding:0"><label for="code">Nach der Anmeldung zeigt Dropbox einen Code. Kopieren und hier einfügen:</label>
@@ -1082,7 +1082,7 @@ function vSettings() {
           <input type="file" id="importfile" accept=".json,application/json" hidden></div>
       </section>
       <section class="group"><div class="grouphead"><span class="grouptitle">Tipp</span></div>
-        <div class="card"><div class="para">In Safari über <b>Teilen › Zum Home-Bildschirm</b> ablegen – dann startet die Checkliste wie eine App und bleibt angemeldet.</div></div>
+        <div class="card"><div class="para">In Safari über <b>Teilen › Zum Home-Bildschirm</b> ablegen – dann startet GutWoMoCheck wie eine App und bleibt angemeldet.</div></div>
       </section>
     </main>
   </div>`;
@@ -1199,7 +1199,7 @@ document.addEventListener('click', e => {
     }
     case 'delTrip': {
       const t = tripById(el.dataset.t); if (!t) break;
-      if (confirm(`Reise „${t.name}“ löschen? Ihre Listen beim WoMo-Check und in der Packliste werden mit gelöscht.`)) {
+      if (confirm(`Reise „${t.name}“ löschen? Ihre Listen bei GutWoMoCheck und in der Packliste werden mit gelöscht.`)) {
         Object.keys(view.lists).filter(x => view.lists[x].trip === t.id).forEach(x => { delete runs[x]; }); saveRuns();
         commit({ t: 'delTrip', trip: t.id });
       }
